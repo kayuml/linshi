@@ -37,7 +37,6 @@
         autoClickAge: true,          // 自动关闭年龄验证（默认开启）
         hideBanner: true,            // 自动关闭应用推广横幅（默认开启，键名沿用 hideBanner 以兼容旧配置）
         hideVipItems: false,
-        hideLtxButtons: false,         // 隐藏 LTX 破解可播放 / LTX 破解磁链筛选按钮         // 隐藏会员专属菜单
         hideFooter: false,           // 隐藏页脚导航
         hideFloatButtons: false,     // 隐藏悬浮按钮
         hidePaymentLog: false,       // 隐藏支付记录
@@ -1307,7 +1306,6 @@
             { key: 'autoClickAge', label: '自动关闭年龄验证', desc: '自动点击"是,我已满18岁"按钮' },    
             { key: 'hideBanner', label: '自动关闭应用推广横幅', desc: '自动点击底部APP下载推广横幅的关闭按钮' },    
             { key: 'hideVipItems', label: '隐藏会员专属控件', desc: '隐藏‘更多短评需VIP或App查看’提示、原生相关清单、可播放、中字可播放等VIP控件' },
-            { key: 'hideLtxButtons', label: '隐藏 LTX 破解筛选按钮', desc: '隐藏顶部筛选栏的「LTX破解可播放」「LTX破解磁鏈」按钮' },
             { key: 'hideFooter', label: '隐藏页脚导航栏', desc: '隐藏底部导航栏' },    
             { key: 'hideFloatButtons', label: '隐藏悬浮按钮', desc: '隐藏右下角磁链下载、TOP按钮' },
             { key: 'hidePaymentLog', label: '隐藏支付记录', desc: '隐藏支付记录链接' },    
@@ -3709,12 +3707,7 @@
                 li > a[href*="?f=playable"] { display: none !important; }
                 a.button.is-small[href*="vft=4"][href*="vst=3"] { display: none !important; }
                 a.button.is-small[href*="vft=5"][href*="vst=3"] { display: none !important; }
-            `;
-        }
-
-        // 立即通过 CSS 隐藏顶部筛选栏的 LTX 破解按钮（彻底隐藏），防止刷新时短暂显示
-        if (config.hideLtxButtons) {
-            styles += `
+                /* LTX 破解属 VIP 功能，一并隐藏 */
                 a.button.is-small[href*="vft=7"][href*="vst=3"] { display: none !important; }
                 a.button.is-small[href*="vft=6"]:not([href*="vst"]) { display: none !important; }
             `;
