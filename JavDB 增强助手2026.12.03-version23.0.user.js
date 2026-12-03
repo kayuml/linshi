@@ -5588,7 +5588,7 @@
                     '<span id="javdb-captcha-close" title="稍后再说">×</span>' +
                 '</div>' +
                 '<div id="javdb-captcha-body" style="padding: 20px; text-align: center; color: #e0e0e0;">' +
-                    '<p style="margin-bottom: 15px; font-size: 12px !important; font-weight: 400 !important;">Google 翻译服务触发了风控拦截。<br>由于安全限制，无法在弹窗内直接验证。</p>' +
+                    '<p style="margin-bottom: 15px; font-size: 12px !important;">Google 翻译服务触发了风控拦截。<br>由于安全限制，无法在弹窗内直接验证。</p>' +
                     '<p style="margin-bottom: 20px; font-size: 13px !important; color: #aaa;">请点击下方按钮在新标签页完成验证，<br>验证成功后本窗口将自动关闭并恢复翻译。</p>' +
                 '</div>' +
                 '<div id="javdb-captcha-actions"><span id="javdb-captcha-tab">🔗 在新标签页打开验证页</span></div>' +
