@@ -5559,20 +5559,20 @@
         captchaStyleInjected = true;
         GM_addStyle(
             '#javdb-captcha-mask{position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;background:rgba(4,7,18,0.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}' +
-            '#javdb-captcha-card{width:480px;max-width:calc(100vw - 32px);border-radius:16px;overflow:hidden;background:linear-gradient(168deg,#0C1533,#080E24 70%);border:1px solid rgba(150,196,255,0.20);box-shadow:0 24px 60px rgba(0,0,0,0.60),inset 0 1px 0 rgba(255,255,255,0.10);font-size:12px !important;font-weight:400 !important;line-height:1.5;}' +
+            '#javdb-captcha-card{width:480px;max-width:calc(100vw - 32px);border-radius:16px;overflow:hidden;background:linear-gradient(168deg,#0C1533,#080E24 70%);border:1px solid rgba(150,196,255,0.20);box-shadow:0 24px 60px rgba(0,0,0,0.60),inset 0 1px 0 rgba(255,255,255,0.10);font-family:Roboto,Arial,Helvetica,sans-serif;font-size:12px !important;font-weight:300 !important;line-height:1.429;color:#838383;-webkit-font-smoothing:auto;text-rendering:auto;}' +
             '#javdb-captcha-stripe{height:5px;background:linear-gradient(90deg,#5BCEFA 0%,#5BCEFA 20%,#F5A9B8 20%,#F5A9B8 40%,#ffffff 40%,#ffffff 60%,#F5A9B8 60%,#F5A9B8 80%,#5BCEFA 80%,#5BCEFA 100%);}' +
             '#javdb-captcha-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 10px;}' +
             '#javdb-captcha-title{font-size:13px !important;font-weight:800 !important;background:linear-gradient(90deg,#5BCEFA,#FFFFFF 55%,#F5A9B8);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}' +
             '#javdb-captcha-close{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px !important;line-height:1;color:rgba(255,255,255,0.55);background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);cursor:pointer;transition:all .18s;}' +
             '#javdb-captcha-close:hover{color:#fff;background:rgba(255,107,129,0.25);border-color:rgba(255,107,129,0.60);}' +
-            '#javdb-captcha-body p{margin-top:0;font-weight:400;line-height:1.6;}' +
+            '#javdb-captcha-body p{margin-top:0;}' +
             '#javdb-captcha-actions{display:flex;justify-content:center;padding:0 14px 14px;}' +
             '#javdb-captcha-tab{cursor:pointer;font-size:12px !important;font-weight:700 !important;color:#0A122B;background:linear-gradient(90deg,#5BCEFA,#F5A9B8);padding:8px 18px;border-radius:999px;transition:filter .18s,transform .18s;}' +
             '#javdb-captcha-tab:hover{filter:brightness(1.12);transform:translateY(-1px);}'
         );
     }
 
-    const CAPTCHA_WAITING_HTML = '<p style="color: #4caf50; font-size: 12px !important; font-weight: 400 !important;">⏳ 已打开验证页，请在新标签页完成验证...<br><span style="font-size: 12px !important; color: #888;">（验证成功后此窗口会自动关闭）</span></p>';
+    const CAPTCHA_WAITING_HTML = '<p style="color: #4caf50; font-size: 12px !important;">⏳ 已打开验证页，请在新标签页完成验证...<br><span style="font-size: 12px !important; color: #888;">（验证成功后此窗口会自动关闭）</span></p>';
 
     function showCaptchaOverlay(sorryUrl) {
         if (captchaMaskEl) return;
