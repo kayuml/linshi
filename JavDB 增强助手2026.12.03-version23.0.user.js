@@ -5559,7 +5559,7 @@
         captchaStyleInjected = true;
         GM_addStyle(
             '#javdb-captcha-mask{position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;background:rgba(4,7,18,0.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);}' +
-            '#javdb-captcha-card{width:480px;max-width:calc(100vw - 32px);border-radius:16px;overflow:hidden;background:linear-gradient(168deg,#0C1533,#080E24 70%);border:1px solid rgba(150,196,255,0.20);box-shadow:0 24px 60px rgba(0,0,0,0.60),inset 0 1px 0 rgba(255,255,255,0.10);font-size:14px !important;font-weight:400 !important;line-height:1.5;}' +
+            '#javdb-captcha-card{width:480px;max-width:calc(100vw - 32px);border-radius:16px;overflow:hidden;background:linear-gradient(168deg,#0C1533,#080E24 70%);border:1px solid rgba(150,196,255,0.20);box-shadow:0 24px 60px rgba(0,0,0,0.60),inset 0 1px 0 rgba(255,255,255,0.10);font-size:12px !important;font-weight:400 !important;line-height:1.5;}' +
             '#javdb-captcha-stripe{height:5px;background:linear-gradient(90deg,#5BCEFA 0%,#5BCEFA 20%,#F5A9B8 20%,#F5A9B8 40%,#ffffff 40%,#ffffff 60%,#F5A9B8 60%,#F5A9B8 80%,#5BCEFA 80%,#5BCEFA 100%);}' +
             '#javdb-captcha-head{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 10px;}' +
             '#javdb-captcha-title{font-size:13px !important;font-weight:800 !important;background:linear-gradient(90deg,#5BCEFA,#FFFFFF 55%,#F5A9B8);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}' +
@@ -5572,7 +5572,7 @@
         );
     }
 
-    const CAPTCHA_WAITING_HTML = '<p style="color: #4caf50; font-size: 14px !important; font-weight: 400 !important;">⏳ 已打开验证页，请在新标签页完成验证...<br><span style="font-size: 12px !important; color: #888;">（验证成功后此窗口会自动关闭）</span></p>';
+    const CAPTCHA_WAITING_HTML = '<p style="color: #4caf50; font-size: 12px !important; font-weight: 400 !important;">⏳ 已打开验证页，请在新标签页完成验证...<br><span style="font-size: 12px !important; color: #888;">（验证成功后此窗口会自动关闭）</span></p>';
 
     function showCaptchaOverlay(sorryUrl) {
         if (captchaMaskEl) return;
@@ -5588,7 +5588,7 @@
                     '<span id="javdb-captcha-close" title="稍后再说">×</span>' +
                 '</div>' +
                 '<div id="javdb-captcha-body" style="padding: 20px; text-align: center; color: #e0e0e0;">' +
-                    '<p style="margin-bottom: 15px; font-size: 14px !important; font-weight: 400 !important;">Google 翻译服务触发了风控拦截。<br>由于安全限制，无法在弹窗内直接验证。</p>' +
+                    '<p style="margin-bottom: 15px; font-size: 12px !important; font-weight: 400 !important;">Google 翻译服务触发了风控拦截。<br>由于安全限制，无法在弹窗内直接验证。</p>' +
                     '<p style="margin-bottom: 20px; font-size: 13px !important; color: #aaa;">请点击下方按钮在新标签页完成验证，<br>验证成功后本窗口将自动关闭并恢复翻译。</p>' +
                 '</div>' +
                 '<div id="javdb-captcha-actions"><span id="javdb-captcha-tab">🔗 在新标签页打开验证页</span></div>' +
