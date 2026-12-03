@@ -5572,7 +5572,7 @@
         );
     }
 
-    const CAPTCHA_WAITING_HTML = '<p style="color: #4caf50; font-size: 12px !important;">⏳ 已打开验证页，请在新标签页完成验证...<br><span style="font-size: 12px !important; color: #888;">（验证成功后此窗口会自动关闭）</span></p>';
+    const CAPTCHA_WAITING_HTML = '<p style="color: #4caf50; font-size: 12px !important; margin-top: 0px !important; margin-bottom: 11px !important;">⏳ 已打开验证页，请在新标签页完成验证...<br><span style="font-size: 12px !important; color: #888;">（验证成功后此窗口会自动关闭）</span></p>';
 
     function showCaptchaOverlay(sorryUrl) {
         if (captchaMaskEl) return;
