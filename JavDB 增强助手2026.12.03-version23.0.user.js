@@ -1305,7 +1305,7 @@
             { key: 'translation', label: '简体中文翻译', desc: '将繁体中文转换为简体中文' },    
             { key: 'autoClickAge', label: '自动关闭年龄验证', desc: '自动点击"是,我已满18岁"按钮' },    
             { key: 'hideBanner', label: '自动关闭应用推广横幅', desc: '自动点击底部APP下载推广横幅的关闭按钮' },    
-            { key: 'hideVipItems', label: '隐藏会员专属控件', desc: '隐藏‘更多短评需VIP或App查看’提示、原生相关清单、可播放、中字可播放等VIP控件' },
+            { key: 'hideVipItems', label: '隐藏会员专属控件', desc: '隐藏‘更多短评需VIP或App查看’提示、原生相关清单、可播放、中字可播放、LTX破解磁链/可播放等VIP控件' },
             { key: 'hideFooter', label: '隐藏页脚导航栏', desc: '隐藏底部导航栏' },    
             { key: 'hideFloatButtons', label: '隐藏悬浮按钮', desc: '隐藏右下角磁链下载、TOP按钮' },
             { key: 'hidePaymentLog', label: '隐藏支付记录', desc: '隐藏支付记录链接' },    
