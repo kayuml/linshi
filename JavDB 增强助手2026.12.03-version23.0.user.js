@@ -4666,7 +4666,7 @@
             let longestMatch = "";
             let replacement = "";
             // 遍历所有映射键，找到当前位置最长的匹配
-            const sourceMap = mapping === translations ? activeTranslations : mapping;
+            const sourceMap = mapping || translations;
             for (const key in sourceMap) {
                 if (text.startsWith(key, i) && key.length > longestMatch.length) {
                     longestMatch = key;
@@ -6947,6 +6947,7 @@
                 }
             }
 
+            detailItems.forEach(element => setMsTranslationStatus(element, 'pending'));
             for (const element of detailItems) await msTranslateElement(element);
             observeMsThemes();
         } catch (error) {
