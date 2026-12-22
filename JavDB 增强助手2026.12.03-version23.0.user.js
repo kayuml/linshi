@@ -8098,14 +8098,14 @@
                     item.dataset.msProtected = 'true';
                     item.removeAttribute('data-javdb-ms-done');
                     setMsTranslationStatus(item, 'pending');
-                    outcomes.set(item, { success: false, same: false, failed: false, hasTarget: false });
+                    outcomes.set(item, { success: false, same: false, failed: false, hasTarget: false, hasVisibleTarget: false, visibleSuccess: false, visibleSame: false, attributeSuccess: false, attributeSame: false });
 
                     const isArticleCard = item.classList.contains('article-item');
-                    // 资讯卡片仅处理文章标题区域；不翻译卡片 title 属性或摘要/其他文案。
-                    const originalTitle = isArticleCard ? '' : item.getAttribute('title');
+                    // 文章卡片额外翻译链接自身的 title 悬浮提示；不处理摘要、作者等其他文案。
+                    const originalTitle = item.getAttribute('title');
                     if (originalTitle && originalTitle.trim()) {
                         allTexts.push(originalTitle);
-                        allNodeRefs.push({ type: 'title', item: item, original: originalTitle });
+                        allNodeRefs.push({ type: 'attribute-title', item: item, original: originalTitle });
                         outcomes.get(item).hasTarget = true;
                     }
 
@@ -8124,6 +8124,7 @@
                             needsSpace: data.needsSpace
                         });
                         outcomes.get(item).hasTarget = true;
+                        outcomes.get(item).hasVisibleTarget = true;
                     }
                 }
 
@@ -8144,17 +8145,20 @@
                         }
                         if (translated.trim() === ref.original.trim()) {
                             outcome.same = true;
+                            if (ref.type === 'attribute-title') outcome.attributeSame = true;
+                            else outcome.visibleSame = true;
                             continue;
                         }
 
                         translated = applySeasonPatterns(translated);
                         translated = await polishLeftovers(translated);
                         if (!config.translation || generation !== instantTranslationGeneration) return;
-                        if (ref.type === 'title') {
+                        if (ref.type === 'attribute-title') {
                             const cleanTitle = translated.replace(/\s+/g, ' ').trim();
                             if (cleanTitle && cleanTitle !== ref.original.trim()) {
                                 ref.item.setAttribute('title', cleanTitle);
                                 outcome.success = true;
+                                outcome.attributeSuccess = true;
                             } else {
                                 outcome.same = true;
                             }
@@ -8168,8 +8172,10 @@
                                 span.dataset.msOriginalText = ref.original;
                                 ref.node.parentNode.replaceChild(span, ref.node);
                                 outcome.success = true;
+                                outcome.visibleSuccess = true;
                             } else {
                                 outcome.same = true;
+                                outcome.visibleSame = true;
                             }
                         }
                     }
@@ -8185,7 +8191,12 @@
                         item.removeAttribute('data-javdb-ms-done');
                         setMsTranslationStatus(item, 'failed',
                             Date.now() - lastMsBlockedAt < 30000 ? 'Google 风控拦截/请求未完成' : '批量翻译请求失败');
-                    } else if (outcome.same) {
+                    } else if (outcome.visibleSuccess || (!outcome.hasVisibleTarget && outcome.attributeSuccess)) {
+                        // 可见标题已翻译成功时，title 属性返回原文不应把整张卡片误判为 same。
+                        item.dataset.msTranslated = 'true';
+                        item.setAttribute('data-javdb-ms-done', 'true');
+                        setMsTranslationStatus(item, null);
+                    } else if (outcome.visibleSame || outcome.attributeSame || outcome.same) {
                         item.dataset.msTranslated = 'true';
                         item.removeAttribute('data-javdb-ms-done');
                         setMsTranslationStatus(item, 'same', '引擎返回原文，保留原文');
