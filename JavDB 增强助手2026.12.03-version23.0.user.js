@@ -67,8 +67,6 @@
         developerModeEnabled: false, // 开发者模式
         devUseNetworkDict: false,    // 使用网络词库
         devNetworkDictUrl: '',       // 网络词库 TXT URL
-        devUseNetworkHide: false,    // 使用网络净化规则
-        devNetworkHideUrl: '',       // 网络净化规则 TXT URL
         devBlurCovers: false,        // 封面模糊处理
         autoReload503: true,         // 503错误页自动重载（默认开启）
         downloadMark: true,          // 已下载标记（默认开启）
@@ -94,12 +92,17 @@
                 console.error('加载配置失败:', e);
             }
         }
+        // 清理旧版本已废弃的网络净化规则配置。
+        delete config.devUseNetworkHide;
+        delete config.devNetworkHideUrl;
         // 读取持久化的"域名栏自动获取的最新域名"（跨页面共享，供链接重写与设置展示）
         try { detectedLatestDomain = GM_getValue(DETECTED_DOMAIN_KEY, '') || ''; } catch (e) {}
     }  
   
     // 保存配置
     function saveConfig() {
+        delete config.devUseNetworkHide;
+        delete config.devNetworkHideUrl;
         GM_setValue('javdb_config', JSON.stringify(config));
     }  
   
@@ -2205,9 +2208,7 @@
   
         panel.querySelector('#javdb-save-btn').onclick = () => {
             const devDictUrl = panel.querySelector('#javdb-dev-net-dict-url');
-            const devHideUrl = panel.querySelector('#javdb-dev-net-hide-url');
             if (devDictUrl) config.devNetworkDictUrl = devDictUrl.value.trim();
-            if (devHideUrl) config.devNetworkHideUrl = devHideUrl.value.trim();
             // 读取预览视频默认画质偏好（区块渲染时该下拉框一定存在，做 null 防御）
             const vqSel = panel.querySelector('#javdb-video-quality');
             if (vqSel && vqSel.value) config.videoQuality = vqSel.value;
@@ -2634,8 +2635,6 @@
                             '<div style="padding:0 0 6px;font-size:10px;font-weight:800;letter-spacing:.05em;color:rgba(91,206,250,.65);">开发者选项</div>' +
                             '<div class="ht-row"><div class="ht-icon ht-icon-on-t">🌐</div><div class="ht-label-wrap"><div class="ht-label ht-label-on">使用网络词库</div><div class="ht-desc">将忽略内置词库</div></div><label class="ht-toggle"><input id="jip-dev-net-dict" type="checkbox"><div id="ht-slider-dev-net-dict" class="ht-slider"><div id="ht-thumb-dev-net-dict" class="ht-thumb"></div></div></label></div>' +
                             '<div id="jip-dev-net-dict-url" class="jip-url-row"><input id="jip-dev-net-dict-url-input" type="text" placeholder="请输入网络词库 TXT/JSON URL" disabled><button id="jip-dev-net-dict-load" type="button" disabled>加载网络词库</button></div>' +
-                            '<div class="ht-row"><div class="ht-icon ht-icon-on-t">🧹</div><div class="ht-label-wrap"><div class="ht-label ht-label-on">使用网络净化规则</div><div class="ht-desc">将忽略内置隐藏规则</div></div><label class="ht-toggle"><input id="jip-dev-net-hide" type="checkbox"><div id="ht-slider-dev-net-hide" class="ht-slider"><div id="ht-thumb-dev-net-hide" class="ht-thumb"></div></div></label></div>' +
-                            '<div id="jip-dev-net-hide-url" class="jip-url-row"><input id="jip-dev-net-hide-url-input" type="text" placeholder="请输入网络净化规则 TXT/JSON URL" disabled><button id="jip-dev-net-hide-load" type="button" disabled>加载网络净化规则</button></div>' +
                             '<div class="ht-row"><div class="ht-icon ht-icon-on-t">🌫️</div><div class="ht-label-wrap"><div class="ht-label ht-label-on">封面模糊处理</div><div class="ht-desc">防止开发时旁人窥视敏感封面</div></div><label class="ht-toggle"><input id="jip-dev-blur" type="checkbox"><div id="ht-slider-dev-blur" class="ht-slider"><div id="ht-thumb-dev-blur" class="ht-thumb"></div></div></label></div>' +
                         '</div>' +
                         '<div id="ht-st-box">' +
@@ -2743,18 +2742,12 @@
             $('#ht-dev-desc').textContent = devOn ? '已开启，返回设置面板查看开发者选项' : '高级调试与隐私保护';
             $('#jip-dev-options').style.display = devOn ? 'block' : 'none';
             setToggle('jip-dev-net-dict','ht-slider-dev-net-dict','ht-thumb-dev-net-dict',config.devUseNetworkDict);
-            setToggle('jip-dev-net-hide','ht-slider-dev-net-hide','ht-thumb-dev-net-hide',config.devUseNetworkHide);
             setToggle('jip-dev-blur','ht-slider-dev-blur','ht-thumb-dev-blur',config.devBlurCovers);
             $('#jip-dev-net-dict-url-input').value = config.devNetworkDictUrl || '';
-            $('#jip-dev-net-hide-url-input').value = config.devNetworkHideUrl || '';
             const dictOn = devOn && !!config.devUseNetworkDict;
-            const hideOn = devOn && !!config.devUseNetworkHide;
             $('#jip-dev-net-dict-url-input').disabled = !dictOn;
             $('#jip-dev-net-dict-load').disabled = !dictOn;
-            $('#jip-dev-net-hide-url-input').disabled = !hideOn;
-            $('#jip-dev-net-hide-load').disabled = !hideOn;
             $('#jip-dev-net-dict-url').classList.toggle('enabled',dictOn);
-            $('#jip-dev-net-hide-url').classList.toggle('enabled',hideOn);
             $('#ht-purify-desc').textContent = config.purifyPage === false ? '已暂停净化；各子选项设置仍会保留。' : '隐藏广告推广区块';
             panel.querySelectorAll('.jip-purify-toggle').forEach(input => {
                 input.checked = !!config[input.dataset.key];
@@ -2775,18 +2768,14 @@
             config.developerModeEnabled = !!enabled;
             if (config.developerModeEnabled && !wasEnabled) {
                 config.devUseNetworkDict = false;
-                config.devUseNetworkHide = false;
                 config.devBlurCovers = true;
                 networkTranslations = Object.create(null);
                 rebuildActiveTranslations();
             } else if (!config.developerModeEnabled && wasEnabled) {
                 config.devUseNetworkDict = false;
-                config.devUseNetworkHide = false;
                 config.devBlurCovers = false;
                 networkTranslations = Object.create(null);
-                networkHideRules = [];
                 rebuildActiveTranslations();
-                applyNetworkHideRules([]);
                 refreshLocalDictionaryTranslations();
             }
             saveConfig();
@@ -2973,25 +2962,6 @@
                 const loaded=await loadNetworkDict(url);
                 if (!loaded) { config.devUseNetworkDict=false; networkTranslations=Object.create(null); refreshLocalDictionaryTranslations(); saveConfig(); syncPanel(); }
             } else alert('URL 已保存。开启「使用网络词库」后加载。');
-        });
-        $('#jip-dev-net-hide').addEventListener('change',async e => {
-            config.devUseNetworkHide=e.target.checked;
-            if (!config.devUseNetworkHide) { networkHideRules=[]; applyNetworkHideRules([]); }
-            else if (config.devNetworkHideUrl) {
-                const loaded=await loadNetworkHideRules(config.devNetworkHideUrl);
-                if (!loaded) { config.devUseNetworkHide=false; networkHideRules=[]; applyNetworkHideRules([]); }
-            }
-            saveConfig(); syncPanel();
-        });
-        $('#jip-dev-net-hide-url-input').addEventListener('change',e => { config.devNetworkHideUrl=e.target.value.trim(); saveConfig(); });
-        $('#jip-dev-net-hide-load').addEventListener('click',async () => {
-            const url=($('#jip-dev-net-hide-url-input').value || '').trim();
-            if (!/\.(txt|json)(?:$|\?)/i.test(url)) { alert('网络净化规则 URL 必须以 .txt 或 .json 结尾'); return; }
-            config.devNetworkHideUrl=url; saveConfig();
-            if (config.devUseNetworkHide) {
-                const loaded=await loadNetworkHideRules(url);
-                if (!loaded) { config.devUseNetworkHide=false; networkHideRules=[]; applyNetworkHideRules([]); saveConfig(); syncPanel(); }
-            } else alert('URL 已保存。开启「使用网络净化规则」后加载。');
         });
         $('#jip-dev-blur').addEventListener('change',e => { config.devBlurCovers=e.target.checked; saveConfig(); applyDevCoverBlur(); });
 
@@ -5555,8 +5525,6 @@
     // 开发者模式：网络词库、网络净化规则与封面隐私模糊。
     let networkTranslations = Object.create(null);
     let activeTranslations = translations;
-    let networkHideStyle = null;
-    let networkHideRules = [];
 
     function rebuildActiveTranslations() {
         // 启用网络词库时按 linshi3 的实际行为替换内置词库，而不是叠加。
@@ -5667,142 +5635,6 @@
                 },
                 ontimeout: () => {
                     alert('网络词库加载超时。');
-                    resolve(false);
-                }
-            });
-        });
-    }
-
-    function parseNetworkHideRules(content) {
-        const raw = String(content || '').replace(/^\uFEFF/, '').trim();
-        if (!raw) throw new Error('净化规则文件为空');
-        let candidates = [];
-        let parsedJson = false;
-        if (raw.startsWith('[')) {
-            try {
-                const parsed = JSON.parse(raw);
-                if (!Array.isArray(parsed)) throw new Error('JSON 净化规则必须是数组');
-                candidates = parsed.map((selector, index) => ({
-                    selector: String(selector || '').trim(),
-                    line: index + 1
-                })).filter(item => item.selector);
-                parsedJson = true;
-            } catch (_) {}
-        }
-        const invalidLines = [];
-        if (!parsedJson) {
-            raw.split(/\r?\n/).forEach((rawLine, index) => {
-                const line = rawLine.trim();
-                if (!line || line.startsWith('//') || line.startsWith('!') ||
-                    line === '[' || line === ']' || line === '];') return;
-                let selector = line;
-                const quote = line[0];
-                if (quote === "'" || quote === '"') {
-                    let value = '', closingIndex = -1, escaped = false;
-                    for (let i = 1; i < line.length; i++) {
-                        const ch = line[i];
-                        if (escaped) {
-                            value += (ch === quote || ch === '\\') ? ch : '\\' + ch;
-                            escaped = false;
-                            continue;
-                        }
-                        if (ch === '\\') {
-                            escaped = true;
-                            continue;
-                        }
-                        if (ch === quote) {
-                            closingIndex = i;
-                            break;
-                        }
-                        value += ch;
-                    }
-                    if (closingIndex < 0) {
-                        invalidLines.push(index + 1);
-                        return;
-                    }
-                    let tail = line.slice(closingIndex + 1).trim();
-                    if (tail.startsWith(',')) tail = tail.slice(1).trim();
-                    if (tail && !tail.startsWith('//')) {
-                        invalidLines.push(index + 1);
-                        return;
-                    }
-                    selector = value.trim();
-                }
-                if (selector) candidates.push({ selector: selector, line: index + 1 });
-            });
-        }
-        const valid = [];
-        const invalid = invalidLines.slice();
-        candidates.forEach(item => {
-            try {
-                document.querySelector(item.selector);
-                if (!valid.includes(item.selector)) valid.push(item.selector);
-            } catch (_) {
-                invalid.push(item.line);
-            }
-        });
-        if (!valid.length) {
-            throw new Error(invalid.length
-                ? '没有有效的 CSS 选择器，请检查问题行：' + [...new Set(invalid)].join(', ')
-                : '净化规则文件中没有可用规则');
-        }
-        if (invalid.length) console.warn('[JavDB 增强助手] 网络净化规则无效行已跳过：', [...new Set(invalid)]);
-        return valid;
-    }
-
-    function applyNetworkHideRules(rules) {
-        if (networkHideStyle) {
-            networkHideStyle.remove();
-            networkHideStyle = null;
-        }
-        if (!config.developerModeEnabled || !config.devUseNetworkHide || !rules || !rules.length) return;
-        networkHideRules = rules.slice();
-        networkHideStyle = document.createElement('style');
-        networkHideStyle.id = 'javdb-network-hide-style';
-        networkHideStyle.textContent = rules.map(selector => selector + '{display:none !important;}').join('\n');
-        (document.head || document.documentElement).appendChild(networkHideStyle);
-    }
-
-    async function loadNetworkHideRules(url) {
-        if (!url || !/\.(txt|json)(?:$|\?)/i.test(url.trim())) {
-            alert('网络净化规则 URL 必须以 .txt 或 .json 结尾');
-            return false;
-        }
-        return new Promise(resolve => {
-            GM_xmlhttpRequest({
-                method: 'GET',
-                url: url,
-                responseType: 'arraybuffer',
-                onload: response => {
-                    try {
-                        if (response.status && (response.status < 200 || response.status >= 300)) {
-                            throw new Error('HTTP ' + response.status);
-                        }
-                        const bytes = response.response;
-                        const content = typeof TextDecoder !== 'undefined' && bytes &&
-                            (bytes instanceof ArrayBuffer || ArrayBuffer.isView(bytes))
-                            ? new TextDecoder('utf-8').decode(bytes)
-                            : (response.responseText || '');
-                        if (!config.developerModeEnabled || !config.devUseNetworkHide) {
-                            resolve(false);
-                            return;
-                        }
-                        const rules = parseNetworkHideRules(content);
-                        applyNetworkHideRules(rules);
-                        console.log('[JavDB 增强助手] 网络净化规则加载成功，选择器数量：', rules.length);
-                        resolve(true);
-                    } catch (error) {
-                        console.error('[JavDB 增强助手] 网络净化规则加载失败：', error);
-                        alert('网络净化规则加载失败：' + (error && error.message ? error.message : String(error)));
-                        resolve(false);
-                    }
-                },
-                onerror: () => {
-                    alert('网络净化规则加载失败，请检查 URL 和网络连接。');
-                    resolve(false);
-                },
-                ontimeout: () => {
-                    alert('网络净化规则加载超时。');
                     resolve(false);
                 }
             });
@@ -8337,16 +8169,6 @@
                         config.devUseNetworkDict = false;
                         networkTranslations = Object.create(null);
                         rebuildActiveTranslations();
-                        saveConfig();
-                    }
-                });
-            }
-            if (config.devUseNetworkHide && config.devNetworkHideUrl) {
-                loadNetworkHideRules(config.devNetworkHideUrl).then(loaded => {
-                    if (!loaded) {
-                        config.devUseNetworkHide = false;
-                        networkHideRules = [];
-                        applyNetworkHideRules([]);
                         saveConfig();
                     }
                 });
