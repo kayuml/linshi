@@ -4646,15 +4646,37 @@
             style.id = 'javdb-dev-cover-blur-style';
             (document.head || document.documentElement).appendChild(style);
         }
+
+        // JavDB 详情页封面与预览图使用 .video-cover / .preview-images 结构，
+        // 并不都嵌套在 .cover 或 .thumb 内；这里同时兼容列表卡片与详情页。
+        const blurTargets = [
+            '.movie-list .item .cover img',
+            '.movie-list .box .cover img',
+            '.tile-item .thumb img',
+            '.article-item .thumb img',
+            '#recommend-container .item > a img',
+            '.column-video-cover img.video-cover',
+            '.preview-images .preview-video-container img.video-cover',
+            '.preview-images a.tile-item > img',
+            '.preview-images .tile-item img'
+        ].join(',');
+
+        const hoverTargets = [
+            '.movie-list .item .cover img:hover',
+            '.movie-list .box .cover img:hover',
+            '.tile-item .thumb img:hover',
+            '.article-item .thumb img:hover',
+            '#recommend-container .item > a:hover img',
+            '.column-video-cover img.video-cover:hover',
+            '.column-video-cover a:hover img.video-cover',
+            '.preview-images .preview-video-container:hover img.video-cover',
+            '.preview-images a.tile-item:hover > img',
+            '.preview-images .tile-item:hover img'
+        ].join(',');
+
         style.textContent =
-            '.movie-list .item .cover img,.movie-list .box .cover img,.tile-item .thumb img,' +
-            '.article-item .thumb img,#recommend-container .item > a img{' +
-                'filter:blur(14px)!important;transition:filter .25s ease;' +
-            '}' +
-            '.movie-list .item .cover img:hover,.movie-list .box .cover img:hover,.tile-item .thumb img:hover,' +
-            '.article-item .thumb img:hover,#recommend-container .item > a:hover img{' +
-                'filter:blur(0)!important;' +
-            '}';
+            blurTargets + '{filter:blur(14px)!important;transition:filter .25s ease;}' +
+            hoverTargets + '{filter:blur(0)!important;}';
     }
 
     // 使用逐字符扫描和最长匹配算法替换字符串中的内容
