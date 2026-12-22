@@ -3643,6 +3643,40 @@
         }
     }
 
+    // URL 合法不代表图片仍然存在：旧版 JavStore /images/<hash>.jpg 可能已经失效。
+    function probeJavStoreImage(url, timeout = 8000) {
+        return new Promise(resolve => {
+            if (!url) return resolve(false);
+            const image = new Image();
+            let settled = false;
+            const timer = setTimeout(() => finish(false), timeout);
+            const finish = ok => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                image.onload = null;
+                image.onerror = null;
+                resolve(!!ok);
+            };
+            image.onload = () => finish(image.naturalWidth > 0 && image.naturalHeight > 0);
+            image.onerror = () => finish(false);
+            image.src = url;
+        });
+    }
+
+    function invalidateScreenshotCache(carNum, expectedUrl = '') {
+        try {
+            const cache = JSON.parse(localStorage.getItem(SCREENSHOT_CACHE_KEY) || '{}');
+            const current = normalizeJavStoreImageUrl(cache[carNum]);
+            const expected = normalizeJavStoreImageUrl(expectedUrl);
+            if (!current || !expected || current === expected) {
+                delete cache[carNum];
+                localStorage.setItem(SCREENSHOT_CACHE_KEY, JSON.stringify(cache));
+            }
+        } catch (e) {}
+    }
+
+
     async function getJavStoreScreenShot(carNum) {
         const q = carNum.toLowerCase().replace('fc2-', '');
         const searchUrl = `https://javstore.net/search?q=${encodeURIComponent(q)}`;
@@ -3760,7 +3794,14 @@
             const previous = unique.get(item.url);
             if (!previous || item.score > previous.score) unique.set(item.url, item);
         }
-        return [...unique.values()].sort((a, b) => b.score - a.score)[0].url;
+        // 按优先级逐张探活。旧版 img.javstore.net/images/<hash>.jpg 可能已经 404，
+        // 此时跳过该候选并继续检查详情页中的其他图片链接。
+        const rankedCandidates = [...unique.values()].sort((a, b) => b.score - a.score);
+        for (const candidate of rankedCandidates) {
+            if (await probeJavStoreImage(candidate.url)) return candidate.url;
+            console.warn('[JavDB增强助手] JavStore 图片候选不可用，跳过:', candidate.url);
+        }
+        throw new Error('JavStore 图片候选均已失效或无法加载: ' + carNum);
     }
 
     async function getScreenshot(carNum) {
@@ -3768,16 +3809,18 @@
         let cacheData = {};
         try { cacheData = JSON.parse(localStorage.getItem(SCREENSHOT_CACHE_KEY) || '{}'); } catch (e) {}
         if (cacheData[carNum]) {
-            // 修复旧版本已缓存的 http://img.javstore.net/...，否则缓存命中会绕过新解析逻辑。
-            const cachedUrl = normalizeJavStoreImageUrl(cacheData[carNum]);
-            if (cachedUrl) {
-                if (cachedUrl !== cacheData[carNum]) {
+            const oldCachedUrl = cacheData[carNum];
+            const cachedUrl = normalizeJavStoreImageUrl(oldCachedUrl);
+            if (cachedUrl && await probeJavStoreImage(cachedUrl)) {
+                if (cachedUrl !== oldCachedUrl) {
                     cacheData[carNum] = cachedUrl;
                     try { localStorage.setItem(SCREENSHOT_CACHE_KEY, JSON.stringify(cacheData)); } catch (e) {}
                 }
                 return cachedUrl;
             }
             delete cacheData[carNum];
+            try { localStorage.setItem(SCREENSHOT_CACHE_KEY, JSON.stringify(cacheData)); } catch (e) {}
+            console.warn('[JavDB增强助手] 已清除失效的长缩略图缓存:', carNum, oldCachedUrl);
         }
         // 并发去重：同一番号多个入口（📏按钮/详情页块）同时请求时只发一轮 javstore 抓取
         getScreenshot._pending = getScreenshot._pending || {};
@@ -3814,14 +3857,33 @@
         container.innerHTML = '<div style="margin-top:50px;color:inherit;cursor:auto">正在加载缩略图</div>';
         getScreenshot(carNum).then(imgUrl => {
             if (!imgUrl) { renderScreenShotFallback(container, carNum); return; }
-            container.classList.remove('no-click'); // 成功后恢复抓手，可点击全屏查看
-            container.innerHTML = `<img src="${imgUrl}" alt="缩略图" loading="lazy" style="width:100%;">`;
-            container.title = '点击全屏查看长缩略图';
-            container.onclick = (e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                showImageViewer(imgUrl);
+            container.innerHTML = '';
+            const image = document.createElement('img');
+            image.alt = '缩略图';
+            image.loading = 'eager';
+            image.decoding = 'async';
+            image.style.width = '100%';
+            image.onload = () => {
+                if (!image.naturalWidth || !image.naturalHeight) {
+                    invalidateScreenshotCache(carNum, imgUrl);
+                    renderScreenShotFallback(container, carNum);
+                    return;
+                }
+                container.classList.remove('no-click'); // 图片真实加载成功后才允许点击
+                container.title = '点击全屏查看长缩略图';
+                container.onclick = (e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    showImageViewer(imgUrl);
+                };
             };
+            image.onerror = () => {
+                invalidateScreenshotCache(carNum, imgUrl);
+                console.error('[JavDB增强助手] 长缩略图图片加载失败:', imgUrl);
+                renderScreenShotFallback(container, carNum);
+            };
+            container.appendChild(image);
+            image.src = imgUrl;
         }).catch(() => {
             renderScreenShotFallback(container, carNum);
         });
@@ -4000,6 +4062,10 @@
         try {
             const code = extractDetailCode();
             if (!code) return;
+            // 在异步请求 DMM 数据前记录播放器是否已经打开，供请求完成后的补渲染逻辑使用。
+            const videoBeforeRequest = pickJhsLiveVideo();
+            const wasVisible = !!videoBeforeRequest &&
+                (isJhsPlayerOpened(videoBeforeRequest) || !videoBeforeRequest.paused);
             const dmmVideoMap = await getDmmVideo(code);
             if (!dmmVideoMap) {
                 // 🚀 修复：DMM 视频未找到时，恢复原始 data-url
