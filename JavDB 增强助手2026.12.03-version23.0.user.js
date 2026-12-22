@@ -1975,9 +1975,9 @@
             '#javdb-instant-panel #ht-minimize-btn:hover{background:rgba(91,206,250,.28);border-color:rgba(91,206,250,.70);color:#fff;box-shadow:0 0 10px rgba(91,206,250,.45);}',
             '#javdb-instant-panel #ht-grip{flex-shrink:0;display:grid;grid-template-columns:repeat(2,4px);gap:3px;opacity:.28;}',
             '#javdb-instant-panel #ht-grip span{display:block;width:3px;height:3px;border-radius:50%;background:rgba(245,169,184,.80);}',
-            '#javdb-instant-panel #ht-collapsible{overflow:hidden;transition:max-height .32s cubic-bezier(.4,0,.2,1),opacity .28s cubic-bezier(.4,0,.2,1);max-height:760px;opacity:1;}',
+            '#javdb-instant-panel #ht-collapsible{display:flex;flex-direction:column;min-height:0;overflow:hidden;transition:max-height .32s cubic-bezier(.4,0,.2,1),opacity .28s cubic-bezier(.4,0,.2,1);max-height:calc(100vh - 110px);opacity:1;}',
             '#javdb-instant-panel #ht-collapsible.minimized{max-height:0;opacity:0;}',
-            '#javdb-instant-panel #ht-body{padding:11px 13px;max-height:calc(100vh - 150px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(91,206,250,.30) transparent;}',
+            '#javdb-instant-panel #ht-body{flex:1 1 auto;min-height:0;max-height:none;padding:11px 13px;overflow-y:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:rgba(91,206,250,.30) transparent;}',
             '#javdb-instant-panel .ht-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:13px;margin-bottom:5px;transition:background .2s;cursor:default;}',
             '#javdb-instant-panel .ht-row:last-child{margin-bottom:0;}',
             '#javdb-instant-panel .ht-row:hover{background:rgba(91,206,250,.06);}',
@@ -2003,14 +2003,14 @@
             '#javdb-instant-panel .ht-dev-switch{display:block;flex-shrink:0;position:relative;width:44px;height:25px;margin:0;padding:0;border:0;border-radius:999px;background:transparent;appearance:none;-webkit-appearance:none;cursor:pointer;}',
             '#javdb-instant-panel .ht-dev-switch:focus-visible{outline:2px solid rgba(91,206,250,.85);outline-offset:3px;}',
             '#javdb-instant-panel .ht-dev-switch .ht-slider{display:block;}',
-            '#javdb-instant-panel #ht-footer{margin:2px 13px 13px;padding:8px 13px;border-radius:11px;background:linear-gradient(135deg,rgba(91,206,250,.06),rgba(245,169,184,.06));border:1px solid rgba(245,169,184,.12);display:flex;align-items:center;justify-content:space-between;}',
+            '#javdb-instant-panel #ht-footer{flex-shrink:0;margin:2px 13px 13px;padding:8px 13px;border-radius:11px;background:linear-gradient(135deg,rgba(91,206,250,.06),rgba(245,169,184,.06));border:1px solid rgba(245,169,184,.12);display:flex;align-items:center;justify-content:space-between;}',
             '#javdb-instant-panel #ht-status{display:flex;align-items:center;gap:7px;font-size:10.5px;color:rgba(255,255,255,.42);}',
             '#javdb-instant-panel #ht-dot{width:7px;height:7px;border-radius:50%;transition:background .3s,box-shadow .3s;}',
             '#javdb-instant-panel #ht-dot.active{background:#5BCEFA;box-shadow:0 0 8px rgba(91,206,250,.90);animation:ht-pulse 2s infinite;}',
             '#javdb-instant-panel #ht-dot.inactive{background:rgba(255,255,255,.18);}',
             '@keyframes ht-pulse{0%,100%{opacity:1;}50%{opacity:.35;}}',
             '#javdb-instant-panel #ht-hint{font-size:10px;color:rgba(245,169,184,.30);}',
-            '#javdb-instant-panel #ht-about{display:none;padding:28px 20px 20px;text-align:center;height:100%;box-sizing:border-box;}',
+            '#javdb-instant-panel #ht-about{display:none;flex:1 1 auto;min-height:0;padding:28px 20px 20px;text-align:center;height:auto;overflow-y:auto;box-sizing:border-box;}',
             '#javdb-instant-panel #ht-about.visible{display:flex;flex-direction:column;align-items:center;justify-content:center;}',
             '#javdb-instant-panel #ht-about-logo{width:56px;height:56px;border-radius:14px;overflow:hidden;background:#fff;border:1.5px solid rgba(245,169,184,.45);margin-bottom:14px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 18px rgba(91,206,250,.25),0 4px 14px rgba(0,0,0,.30);}',
             '#javdb-instant-panel #ht-about-logo svg,#javdb-instant-panel #ht-about-logo img{width:100%;height:100%;object-fit:cover;}',
@@ -2018,6 +2018,9 @@
             '#javdb-instant-panel #ht-about-ver{font-size:10px;color:rgba(245,169,184,.45);letter-spacing:.04em;margin-bottom:16px;}',
             '#javdb-instant-panel .ht-about-divider{width:60%;height:1px;background:linear-gradient(90deg,transparent,rgba(245,169,184,.25),transparent);margin-bottom:16px;}',
             '#javdb-instant-panel #ht-about-author{font-size:12px;font-weight:700;color:rgba(255,255,255,.80);margin-bottom:16px;letter-spacing:.02em;}',
+            '#javdb-instant-panel #ht-about-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 24px;border-radius:9px;border:1.5px solid rgba(91,206,250,.30);background:linear-gradient(135deg,rgba(91,206,250,.08),rgba(245,169,184,.08));color:#5BCEFA;font-size:11px;font-weight:700;text-decoration:none;transition:all .25s;letter-spacing:.02em;}',
+            '#javdb-instant-panel #ht-about-link:hover{border-color:rgba(91,206,250,.60);background:linear-gradient(135deg,rgba(91,206,250,.20),rgba(245,169,184,.15));color:#fff;box-shadow:0 0 14px rgba(91,206,250,.30);transform:translateY(-1px);}',
+            '#javdb-instant-panel #ht-about-link:before{content:"🔗";font-size:10px;}',
             '#javdb-instant-panel #ht-about-back{margin-top:18px;font-size:10px;color:rgba(255,255,255,.25);cursor:pointer;transition:color .2s;letter-spacing:.03em;}',
             '#javdb-instant-panel #ht-about-back:hover{color:rgba(245,169,184,.70);}',
             '#javdb-instant-panel .ht-action-btn{flex-shrink:0;color:#5BCEFA;border:1px solid rgba(91,206,250,.55);background:linear-gradient(180deg,rgba(91,206,250,.32),rgba(91,206,250,.12));box-shadow:inset 0 1px 0 rgba(255,255,255,.18);padding:5px 12px;font-size:11px;font-weight:800;line-height:1;border-radius:9px;cursor:pointer;letter-spacing:.02em;transition:transform .18s,box-shadow .18s,background .18s,color .18s,filter .18s;}',
@@ -2099,7 +2102,7 @@
             '#ht-edge-tab:hover .ht-et-tip,#ht-edge-tab:focus-visible .ht-et-tip{opacity:1;transform:translate(0,-50%);}#ht-edge-tab.dragging .ht-et-tip{opacity:0;}',
             '#ht-edge-tab.enter.side-right{animation:ht-et-in-r .42s cubic-bezier(.2,.9,.25,1);}#ht-edge-tab.enter.side-left{animation:ht-et-in-l .42s cubic-bezier(.2,.9,.25,1);}@keyframes ht-et-in-r{from{transform:translateX(100%);opacity:0;}to{transform:none;opacity:1;}}@keyframes ht-et-in-l{from{transform:translateX(-100%);opacity:0;}to{transform:none;opacity:1;}}',
             '@media(prefers-reduced-motion:reduce){#ht-edge-tab,#ht-edge-tab *{animation:none!important;transition:none!important;}}',
-            '@media(max-width:991.98px){#javdb-instant-panel{width:min(300px,calc(100vw - 24px));}#javdb-instant-panel #ht-body{max-height:calc(100vh - 150px);overflow-y:auto;-webkit-overflow-scrolling:touch;}#ht-edge-tab{--ht-w:28px;--ht-w-on:34px;--ht-h:92px;}#ht-edge-tab .ht-et-chev{width:18px;height:18px;}#ht-edge-tab .ht-et-tip{display:none;}}'
+            '@media(max-width:991.98px){#javdb-instant-panel{width:min(300px,calc(100vw - 24px));}#javdb-instant-panel #ht-body{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;-webkit-overflow-scrolling:touch;}#ht-edge-tab{--ht-w:28px;--ht-w-on:34px;--ht-h:92px;}#ht-edge-tab .ht-et-chev{width:18px;height:18px;}#ht-edge-tab .ht-et-tip{display:none;}}'
         ].join('\n');
         document.head.appendChild(panelStyle);
 
@@ -2119,7 +2122,9 @@
                     '<div id="ht-about">' +
                         '<div id="ht-about-logo">' + JAVDB_PANEL_LOGO_SVG + '</div>' +
                         '<div id="ht-about-name">JavDB 增强助手</div><div id="ht-about-ver">' + version + '</div>' +
-                        '<div class="ht-about-divider"></div><div id="ht-about-author">作者：admin</div><div class="ht-about-divider"></div>' +
+                        '<div class="ht-about-divider"></div><div id="ht-about-author">作者：admin</div>' +
+                        '<a id="ht-about-link" href="https://admin.com" target="_blank" rel="noopener">访问我的博客</a>' +
+                        '<div class="ht-about-divider"></div>' +
                         '<div class="ht-row" id="ht-row-dev" style="width:100%;margin-top:10px;padding:10px 0;">' +
                             '<div id="ht-icon-d" class="ht-icon ht-icon-on-t" style="margin-right:10px;">🛠️</div>' +
                             '<div class="ht-label-wrap" style="flex:1;text-align:left;"><div id="ht-label-d" class="ht-label ht-label-on">开发者模式</div><div id="ht-dev-desc" class="ht-desc">高级调试与隐私保护</div></div>' +
@@ -5366,6 +5371,9 @@
     // 遍历页面中的所有文本节点进行替换（跳过谷歌翻译保护的元素）
     function translateTextNodes(node) {
         if (!config.translation) return;
+        // 资讯卡片仅由 Google 翻译器处理 .article-title；本地词库跳过整张资讯卡片。
+        if (node.nodeType === Node.ELEMENT_NODE && node.closest && node.closest('.article-item')) return;
+        if (node.nodeType === Node.TEXT_NODE && node.parentElement && node.parentElement.closest('.article-item')) return;
         // 跳过已被谷歌翻译标记保护的元素及其子树
         if (node.nodeType === Node.ELEMENT_NODE && node.dataset && node.dataset.msProtected === 'true') {
             return;
@@ -5435,6 +5443,7 @@
         if (!config.translation) return;
         const elementsWithTooltip = document.querySelectorAll('[data-tooltip]');
         elementsWithTooltip.forEach(el => {
+            if (el.closest('.article-item')) return;
             const tooltip = el.getAttribute('data-tooltip');
             if (tooltip) {
                 setInstantTranslatedAttribute(el, 'data-tooltip', tooltip);
@@ -5447,6 +5456,7 @@
         if (!config.translation) return;
         const elementsWithTitle = document.querySelectorAll('[title]');
         elementsWithTitle.forEach(el => {
+            if (el.closest('.article-item')) return;
             const titleAttr = el.getAttribute('title');
             
             // 兼容 JAV-JHS脚本: 保留此元素的 'title="複製番號"' 不翻译，确保其脚本能正常工作。
