@@ -1401,72 +1401,102 @@
     function applyInstantPurifyCss() {
         const styles = [];
 
-        // 横幅与年龄验证为独立功能，不受「净化页面」总开关影响。
+        // 立即通过 CSS 隐藏应用推广横幅（彻底隐藏），防止刷新时短暂显示；同时自动点击其关闭按钮，让网站写入 30 天免打扰 cookie(hide_app_banner_v2)
         if (config.hideBanner) {
-            styles.push('aside.app-banner, nav.app-desktop-banner { display: none !important; }');
+            styles.push("aside.app-banner, nav.app-desktop-banner { display: none !important; }");
         }
+
+        // 立即通过 CSS 隐藏年龄验证弹窗（透明化、禁止用户交互），防止新开标签页时短暂显示
         if (config.autoClickAge) {
-            styles.push('div.modal.is-active.over18-modal { opacity: 0 !important; pointer-events: none !important; }');
+            styles.push("div.modal.is-active.over18-modal { opacity: 0 !important; pointer-events: none !important; }");
         }
 
+        // 立即通过 CSS 隐藏会员专属控件相关清单、可播放、中字可播放（彻底隐藏），防止刷新时短暂显示
         if (isPurifyFeatureEnabled('hideVipItems')) {
-            styles.push(`
-                li[data-movie-tab-target="listTab"] { display: none !important; }
-                li > a[href*="?f=playable"] { display: none !important; }
-                a.button.is-small[href*="vft=4"][href*="vst=3"] { display: none !important; }
-                a.button.is-small[href*="vft=5"][href*="vst=3"] { display: none !important; }
-                /* LTX 破解属 VIP 功能，一并隐藏 */
-                a.button.is-small[href*="vft=7"][href*="vst=3"] { display: none !important; }
-                a.button.is-small[href*="vft=6"]:not([href*="vst"]) { display: none !important; }
-            `);
-            // 开启「评论与磁链增强」时，保留“更多短评需VIP或App查看”控件。
-            if (!config.loadReviews) {
-                styles.push('dt.review-item.more.has-text-link { display: none !important; }');
-            }
+            styles.push([
+                'li[data-movie-tab-target="listTab"] { display: none !important; }',
+                'li > a[href*="?f=playable"] { display: none !important; }',
+                'a.button.is-small[href*="vft=4"][href*="vst=3"] { display: none !important; }',
+                'a.button.is-small[href*="vft=5"][href*="vst=3"] { display: none !important; }',
+                '/* LTX 破解属 VIP 功能，一并隐藏 */',
+                'a.button.is-small[href*="vft=7"][href*="vst=3"] { display: none !important; }',
+                'a.button.is-small[href*="vft=6"]:not([href*="vst"]) { display: none !important; }'
+            ].join('\n'));
         }
 
+        // 当「评论与磁链增强」开启时，隐藏“更多短评需VIP或App查看”控件；开启会员控件净化时也一并隐藏
+        if (config.loadReviews || isPurifyFeatureEnabled('hideVipItems')) {
+            styles.push('dt.review-item.more.has-text-link { display: none !important; }');
+        }
+
+        // 立即通过 CSS 隐藏页脚导航栏（彻底隐藏），防止刷新时短暂显示
         if (isPurifyFeatureEnabled('hideFooter')) {
             styles.push('nav#footer.navbar { display: none !important; }');
         }
+
+        // 立即通过 CSS 隐藏右下角悬浮按钮"磁链下载"、"TOP"（彻底隐藏），防止刷新时短暂显示
         if (isPurifyFeatureEnabled('hideFloatButtons')) {
             styles.push('div.float-buttons { display: none !important; }');
         }
+
+        // 立即通过 CSS 隐藏支付记录链接（彻底隐藏），防止刷新时短暂显示
         if (isPurifyFeatureEnabled('hidePaymentLog')) {
             styles.push('a[href="/users/transaction_logs"] { display: none !important; }');
         }
+
+        // 立即通过 CSS 隐藏成为VIP及其前缀逗号和空格（彻底隐藏），防止刷新时短暂显示
         if (isPurifyFeatureEnabled('hideVipLink')) {
-            styles.push('a[href="/plans"] { display: none !important; }');
+            styles.push('a[href="/plans"]{display:none!important}');
         }
+
+        // 立即通过 CSS 隐藏顶部"反馈"入口（彻底隐藏），防止刷新时短暂显示
         if (isPurifyFeatureEnabled('hideFeedback')) {
             styles.push('a[href="/feedbacks/new"] { display: none !important; }');
         }
+
+        // 立即通过 CSS 隐藏顶部"ThePornDude"入口（彻底隐藏），防止刷新时短暂显示
         if (isPurifyFeatureEnabled('hideTheporndude')) {
             styles.push('a[href="https://theporndude.com/zh"] { display: none !important; }');
         }
-        if (isPurifyFeatureEnabled('hideTopNavExtras')) {
-            styles.push(`
-                nav.sub-header { display: none !important; }
-                div.top-meta { display: none !important; }
-            `);
+
+        // 立即通过 CSS 隐藏顶部"AI色色女友💋"入口（彻底隐藏），防止刷新时短暂显示
+        if (isPurifyFeatureEnabled('hideAISexyGirlfriend')) {
+            document.querySelectorAll('a.navbar-item').forEach(a => {
+                if ((a.textContent || '').includes('AI色色女友')) {
+                    a.setAttribute('data-javdb-purify-ai-link', 'true');
+                } else if (a.hasAttribute('data-javdb-purify-ai-link')) {
+                    a.removeAttribute('data-javdb-purify-ai-link');
+                }
+            });
+        } else {
+            document.querySelectorAll('a.navbar-item[data-javdb-purify-ai-link]').forEach(a => {
+                a.removeAttribute('data-javdb-purify-ai-link');
+            });
         }
+        styles.push('[data-javdb-purify-ai-link="true"] { display: none !important; }');
+
+        // 立即通过 CSS 隐藏顶部全局条和磁链页顶部功能区（彻底隐藏），防止刷新时短暂显示
+        if (isPurifyFeatureEnabled('hideTopNavExtras')) {
+            styles.push([
+                '/* 顶部全局条：域名、App、公告 */',
+                'nav.sub-header { display: none !important; }',
+                '/* 磁链页顶部功能区：官方App/加入TG频道推广按钮 */',
+                'div.top-meta { display: none !important; }'
+            ].join('\n'));
+        }
+
+        // 立即通过 CSS 隐藏搜索栏下方的热搜关键词区域（彻底隐藏），防止刷新时短暂显示
         if (isPurifyFeatureEnabled('hideSearchKeywords')) {
             styles.push('div.search-recent-keywords { display: none !important; }');
         }
-        if (isPurifyFeatureEnabled('hideMagnetSubmit')) {
-            styles.push(`
-                div.submit-magnet { display: none !important; }
-                a.navbar-item[href="/users/magnet_submissions"] { display: none !important; }
-            `);
-        }
 
-        // AI 入口依赖文案识别，先标记节点，再交给 CSS 隐藏；动态新增的导航项也会被处理。
-        const hideAiLink = isPurifyFeatureEnabled('hideAISexyGirlfriend');
-        document.querySelectorAll('a.navbar-item').forEach(a => {
-            const matched = (a.textContent || '').includes('AI色色女友');
-            if (matched && hideAiLink) a.setAttribute('data-javdb-purify-ai-link', 'true');
-            else if (a.hasAttribute('data-javdb-purify-ai-link')) a.removeAttribute('data-javdb-purify-ai-link');
-        });
-        styles.push('[data-javdb-purify-ai-link="true"] { display: none !important; }');
+        // 立即通过 CSS 隐藏提交磁链控件（彻底隐藏），防止刷新时短暂显示
+        if (isPurifyFeatureEnabled('hideMagnetSubmit')) {
+            styles.push([
+                'div.submit-magnet { display: none !important; }',
+                'a.navbar-item[href="/users/magnet_submissions"] { display: none !important; }'
+            ].join('\n'));
+        }
 
         const css = styles.join('\n');
         if (!instantPurifyStyle) {
@@ -4176,8 +4206,8 @@
     function injectStyles() {
         let styles = '';  
   
-        // “更多短评需VIP或App查看”控件由 hideVipItems 子选项控制；
-        // 开启 loadReviews 时按净化规则保留该控件，不在这里额外隐藏。
+        // “更多短评需VIP或App查看”控件由 applyInstantPurifyCss 统一控制；
+        // 开启 loadReviews 时隐藏该原生 VIP 提示，避免与增强后的评论区重复显示。
 
         // ================= 短评区专属美化 (严格限制作用域，绝不污染磁链) =================
         styles += `
@@ -5319,7 +5349,14 @@
             '.preview-images .preview-video-container img.video-cover',
             '.preview-images a.tile-item > img',
             '.preview-images .tile-item img',
-            '.fancybox__slide.has-image img.fancybox-image'
+            '.fancybox__slide.has-image img.fancybox-image',
+            // 列表封面快捷播放视频，以及详情页 / Fancybox 中实际播放的视频。
+            '.movie-list .item .cover video',
+            '.movie-list .box .cover video',
+            '.column-video-cover video',
+            '.preview-images .preview-video-container video',
+            '.jhs-cover-video-wrap video',
+            '.fancybox__slide video'
         ].join(',');
 
         const hoverTargets = [
@@ -5333,11 +5370,18 @@
             '.preview-images .preview-video-container img.video-cover:hover',
             '.preview-images a.tile-item > img:hover',
             '.preview-images .tile-item img:hover',
-            '.fancybox__slide.has-image img.fancybox-image:hover'
+            '.fancybox__slide.has-image img.fancybox-image:hover',
+            '.movie-list .item .cover video:hover',
+            '.movie-list .box .cover video:hover',
+            '.column-video-cover video:hover',
+            '.preview-images .preview-video-container video:hover',
+            '.jhs-cover-video-wrap video:hover',
+            '.fancybox__slide video:hover'
         ].join(',');
 
+        // clip-path 在滤镜绘制之后裁切媒体元素的输出区域，防止大半径模糊向图片/视频边缘外扩。
         style.textContent =
-            blurTargets + '{filter:blur(14px)!important;transition:filter .25s ease;}' +
+            blurTargets + '{filter:blur(14px)!important;clip-path:inset(0)!important;-webkit-clip-path:inset(0)!important;transition:filter .25s ease;}' +
             hoverTargets + '{filter:blur(0)!important;}';
     }
 
