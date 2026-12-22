@@ -36,6 +36,7 @@
         translation: true,           // 简体中文翻译（默认开启）
         autoClickAge: true,          // 自动关闭年龄验证（默认开启）
         hideBanner: true,            // 自动关闭应用推广横幅（默认开启，键名沿用 hideBanner 以兼容旧配置）
+        purifyPage: true,             // 净化页面总开关
         hideVipItems: false,         // 隐藏会员专属菜单
         hideFooter: false,           // 隐藏页脚导航
         hideFloatButtons: false,     // 隐藏悬浮按钮
@@ -1301,6 +1302,150 @@
 
     `);  
   
+    // ==================== 即时控制面板辅助 ====================
+    const PURIFY_ORIGINAL_DISPLAY_ATTR = 'data-javdb-purify-original-display';
+    const instantTranslatedElements = new Set();
+    const instantTranslatedStates = new WeakMap();
+
+    function isPurifyFeatureEnabled(key) {
+        return config.purifyPage !== false && !!config[key];
+    }
+
+    function setInstantTranslatedAttribute(el, attribute, currentValue) {
+        if (!el) return;
+        let state = instantTranslatedStates.get(el);
+        if (!state) {
+            state = new Map();
+            instantTranslatedStates.set(el, state);
+        }
+        let record = state.get(attribute);
+        if (!record || currentValue !== record.output) {
+            record = { original: currentValue, output: currentValue };
+        }
+        const translated = replaceWithMapping(record.original || '', translations);
+        record.output = translated;
+        state.set(attribute, record);
+        instantTranslatedElements.add(el);
+        if (translated !== currentValue) el.setAttribute(attribute, translated);
+    }
+
+    function setInstantTranslatedText(el, currentValue, translatedValue) {
+        if (!el) return;
+        let state = instantTranslatedStates.get(el);
+        if (!state) {
+            state = new Map();
+            instantTranslatedStates.set(el, state);
+        }
+        let record = state.get('$text');
+        if (!record || currentValue !== record.output) {
+            record = { original: currentValue, output: currentValue };
+        }
+        record.output = translatedValue;
+        state.set('$text', record);
+        instantTranslatedElements.add(el);
+        if (translatedValue !== currentValue) el.textContent = translatedValue;
+    }
+
+    function restoreInstantTranslatedAttributes() {
+        instantTranslatedElements.forEach(el => {
+            const state = instantTranslatedStates.get(el);
+            if (!state) return;
+            state.forEach((record, attribute) => {
+                const current = attribute === '$text' ? el.textContent : el.getAttribute(attribute);
+                if (current !== record.output) return;
+                if (attribute === '$text') {
+                    el.textContent = record.original == null ? '' : record.original;
+                } else if (record.original == null) {
+                    el.removeAttribute(attribute);
+                } else {
+                    el.setAttribute(attribute, record.original);
+                }
+            });
+            state.clear();
+        });
+        instantTranslatedElements.clear();
+    }
+
+    function setPurifyElementsHidden(selector, hidden) {
+        const targets = hidden
+            ? document.querySelectorAll(selector)
+            : document.querySelectorAll('[' + PURIFY_ORIGINAL_DISPLAY_ATTR + ']');
+        targets.forEach(el => {
+            if (hidden && el.matches(selector)) {
+                if (!el.hasAttribute(PURIFY_ORIGINAL_DISPLAY_ATTR)) {
+                    const original = [
+                        el.style.getPropertyValue('display'),
+                        el.style.getPropertyPriority('display')
+                    ];
+                    el.setAttribute(PURIFY_ORIGINAL_DISPLAY_ATTR, JSON.stringify(original));
+                }
+                el.style.setProperty('display', 'none', 'important');
+            } else if (!hidden && el.matches(selector) && el.hasAttribute(PURIFY_ORIGINAL_DISPLAY_ATTR)) {
+                let original = ['', ''];
+                try { original = JSON.parse(el.getAttribute(PURIFY_ORIGINAL_DISPLAY_ATTR)); } catch (e) {}
+                el.removeAttribute(PURIFY_ORIGINAL_DISPLAY_ATTR);
+                el.style.removeProperty('display');
+                if (original[0]) el.style.setProperty('display', original[0], original[1] || '');
+            }
+        });
+    }
+
+    function applyInstantPurifySettings() {
+        setPurifyElementsHidden(
+            'nav.sub-header, div.top-meta',
+            isPurifyFeatureEnabled('hideTopNavExtras')
+        );
+        setPurifyElementsHidden(
+            'div.search-recent-keywords',
+            isPurifyFeatureEnabled('hideSearchKeywords')
+        );
+        setPurifyElementsHidden(
+            'a[href="/plans"]',
+            isPurifyFeatureEnabled('hideVipLink')
+        );
+
+        if (isPurifyFeatureEnabled('hideBanner')) {
+            if (!document.cookie.includes('hide_app_banner_v2=') &&
+                document.querySelector('aside.app-banner')) {
+                autoClickAppBannerCloseFast();
+            }
+        } else if (autoClickAppBannerCloseFast._timer) {
+            clearInterval(autoClickAppBannerCloseFast._timer);
+            autoClickAppBannerCloseFast._timer = null;
+        }
+        setupVipLinkObserver();
+    }
+
+    function restoreInstantTranslations() {
+        const restoreTextNodes = node => {
+            if (!node) return;
+            if (node.nodeType === Node.TEXT_NODE) {
+                if (node.__javdbTranslationOriginal !== undefined &&
+                    node.nodeValue === node.__javdbTranslationOutput) {
+                    node.nodeValue = node.__javdbTranslationOriginal;
+                }
+                delete node.__javdbTranslationOriginal;
+                delete node.__javdbTranslationOutput;
+                return;
+            }
+            Array.from(node.childNodes || []).forEach(restoreTextNodes);
+        };
+        restoreTextNodes(document.body);
+        restoreInstantTranslatedAttributes();
+
+        document.querySelectorAll('.ms-title-wrapper, .ms-info-wrapper').forEach(wrapper => {
+            const original = wrapper.previousElementSibling;
+            if (original && original.style && original.style.display === 'none') {
+                original.style.display = '';
+            }
+            wrapper.remove();
+        });
+
+        document.querySelectorAll('.ms-translated-text[data-ms-original-text]').forEach(span => {
+            span.replaceWith(document.createTextNode(span.dataset.msOriginalText || ''));
+        });
+    }
+
     // 创建设置面板
     function createSettingsPanel() {
         const overlay = document.createElement('div');
@@ -1309,21 +1454,8 @@
         const panel = document.createElement('div');    
         panel.className = 'javdb-settings-panel';    
   
-        const settingsConfig = [    
-            { key: 'translation', label: '简体中文翻译', desc: '将繁体中文转换为简体中文' },    
-            { key: 'autoClickAge', label: '自动关闭年龄验证', desc: '自动点击"是,我已满18岁"按钮' },    
-            { key: 'hideBanner', label: '自动关闭应用推广横幅', desc: '自动点击底部APP下载推广横幅的关闭按钮' },    
-            { key: 'hideVipItems', label: '隐藏会员专属控件', desc: '隐藏‘更多短评需VIP或App查看’提示、原生相关清单、可播放、中字可播放、LTX破解磁链/可播放等VIP控件' },
-            { key: 'hideFooter', label: '隐藏页脚导航栏', desc: '隐藏底部导航栏' },    
-            { key: 'hideFloatButtons', label: '隐藏悬浮按钮', desc: '隐藏右下角磁链下载、TOP按钮' },
-            { key: 'hidePaymentLog', label: '隐藏支付记录', desc: '隐藏支付记录链接' },    
-            { key: 'hideVipLink', label: '隐藏成为VIP', desc: '隐藏"成为VIP"链接' },    
-            { key: 'hideFeedback', label: '隐藏反馈入口', desc: '隐藏顶部反馈链接' },    
-            { key: 'hideTheporndude', label: '隐藏ThePornDude', desc: '隐藏ThePornDude链接' },
-            { key: 'hideAISexyGirlfriend', label: '隐藏AI色色女友💋', desc: '隐藏AI色色女友💋链接' },
-            { key: 'hideTopNavExtras', label: '隐藏顶部外部功能区', desc: '隐藏顶部的域名/公告栏和磁链页顶部的官方App/加入TG频道推广按钮' },
-            { key: 'hideSearchKeywords', label: '隐藏热搜关键词列表', desc: '隐藏搜索栏下方的热搜关键词（LUXU、VR、无码流出等）区域' },
-            { key: 'hideMagnetSubmit', label: '隐藏提交磁链控件', desc: '隐藏磁链页面的"提交磁链"按钮和顶部导航栏的"提交的磁链"链接' },
+        const settingsConfig = [        
+            { key: 'autoClickAge', label: '自动关闭年龄验证', desc: '自动点击"是,我已满18岁"按钮' },                        
             { key: 'loadActressInfo', label: '加载女优信息', desc: '在详情页显示女优的生日、年龄、身高、体重、三围等信息（来源：日本维基百科）' },
             { key: 'copyButtons', label: '添加复制按钮', desc: '为标题、系列等添加复制按钮' },
             { key: 'fixVipCover', label: '修复会员封面', desc: '将会员专属封面恢复为普通封面' },    
@@ -1333,7 +1465,6 @@
             { key: 'openNewTab', label: '新窗口打开链接', desc: '影片/演员等链接及"搜索"在新窗口打开；底部分页保持当前页跳转，防标签页爆炸' },
             { key: 'linkRewrite', label: '链接域名重写', desc: '在 javdb.com 页面将链接重写为顶部域名栏获取的最新域名（开启后可在下方自定义域名，自定义优先）' },    
             { key: 'retryButton', label: '显示重试按钮', desc: '显示手动重新翻译按钮（依赖「简体中文翻译」开关）' },
-            { key: 'translationStatusMarks', label: '显示翻译状态标记', desc: '为排队、翻译中、失败和引擎拒译的内容添加分级标记' },
             { key: 'autoReload503', label: '503自动重载', desc: '检测到"503 Service Temporarily Unavailable"错误页时自动重载重试（限次防死循环）' },
             { key: 'downloadMark', label: '已下载标记', desc: '列表页封面添加✓标记按钮，并提供已下载列表（查看/添加/编辑/删除）' },
             { key: 'loadReviews', label: '评论与磁链增强', desc: '补全原生短评用户名&具体发表时间、追加第三方评论，并隐藏"更多短评需VIP"提示，同时对磁链列表进行卡片化排版美化' },
@@ -1380,27 +1511,7 @@
                         </div>` : ''}
                     </div>`;
                 }).join('')}
-                <div id="javdb-ms-st-box" class="javdb-ms-st-box">
-                    <div class="javdb-ms-st-head">
-                        <span class="javdb-ms-st-title">Google 翻译状态总览</span>
-                        <button id="javdb-ms-legend-btn" class="javdb-ms-st-btn" type="button">图例</button>
-                    </div>
-                    <div class="javdb-ms-st-bar"><i id="javdb-ms-st-fill" class="javdb-ms-st-bar-fill"></i></div>
-                    <div class="javdb-ms-st-chips">
-                        <div class="javdb-ms-st-chip done">✓ 已翻译<b id="javdb-ms-num-done">0</b></div>
-                        <div class="javdb-ms-st-chip busy">◌ 排队/翻译中<b><span id="javdb-ms-num-pending">0</span>/<span id="javdb-ms-num-working">0</span></b></div>
-                        <div class="javdb-ms-st-chip fail">⚠ 失败<b id="javdb-ms-num-failed">0</b></div>
-                        <div class="javdb-ms-st-chip same">⊘ 拒译<b id="javdb-ms-num-same">0</b></div>
-                    </div>
-                    <div class="javdb-ms-st-actions"><button id="javdb-ms-retry-failed" type="button" disabled>一键重试失败项</button></div>
-                    <div id="javdb-ms-st-legend" class="javdb-ms-st-legend">
-                        <div><strong>蓝粉白渐变</strong>翻译完成</div>
-                        <div><strong>淡蓝点线</strong>排队中，等待翻译引擎</div>
-                        <div><strong>蓝色波浪</strong>正在翻译</div>
-                        <div><strong>玫红警示</strong>翻译失败，可一键重试</div>
-                        <div><strong>灰色 ⊘</strong>引擎返回原文，按拒译/无需翻译处理</div>
-                    </div>
-                </div>
+
             </div>
             ${showVideoQualitySection ? `
             <div class="javdb-settings-section">
@@ -1415,35 +1526,6 @@
                     </select>
                 </div>
             </div>` : ''}
-            <div class="javdb-settings-section" id="javdb-dev-section">
-                <h3>🛠️ 开发者选项</h3>
-                <div class="javdb-dev-row">
-                    <div><label for="javdb-dev-mode">启用开发者模式</label><p>高级词库、远程净化规则与封面隐私保护</p></div>
-                    <input id="javdb-dev-mode" class="javdb-dev-check" type="checkbox">
-                </div>
-                <div id="javdb-dev-options" style="display:none;">
-                    <div class="javdb-dev-row">
-                        <div><label for="javdb-dev-net-dict">使用网络词库</label><p>启用后使用 TXT 词库替代内置本地映射</p></div>
-                        <input id="javdb-dev-net-dict" class="javdb-dev-check" type="checkbox">
-                    </div>
-                    <div class="javdb-dev-sub">
-                        <input id="javdb-dev-net-dict-url" class="javdb-dev-url" type="text" placeholder="请输入以 .txt 结尾的词库 URL">
-                        <button id="javdb-dev-net-dict-load" class="javdb-dev-load" type="button">加载网络词库</button>
-                    </div>
-                    <div class="javdb-dev-row">
-                        <div><label for="javdb-dev-net-hide">使用网络净化规则</label><p>从 TXT 载入 CSS 选择器并隐藏匹配元素</p></div>
-                        <input id="javdb-dev-net-hide" class="javdb-dev-check" type="checkbox">
-                    </div>
-                    <div class="javdb-dev-sub">
-                        <input id="javdb-dev-net-hide-url" class="javdb-dev-url" type="text" placeholder="请输入以 .txt 结尾的净化规则 URL">
-                        <button id="javdb-dev-net-hide-load" class="javdb-dev-load" type="button">加载网络净化规则</button>
-                    </div>
-                    <div class="javdb-dev-row">
-                        <div><label for="javdb-dev-blur">封面模糊处理</label><p>模糊影片封面，鼠标悬停时恢复清晰</p></div>
-                        <input id="javdb-dev-blur" class="javdb-dev-check" type="checkbox">
-                    </div>
-                </div>
-            </div>
             <div class="javdb-settings-section">
                 <h3>💾 数据备份与恢复</h3>
                 <p>包含：功能开关设置、已下载标记列表（含链接/系列）</p>
@@ -1489,171 +1571,6 @@
             overlay.classList.remove('active');    
         };    
   
-        // 开发者模式：子功能状态与设置面板同步。
-        const devModeToggle = panel.querySelector('#javdb-dev-mode');
-        const devOptions = panel.querySelector('#javdb-dev-options');
-        const devDictToggle = panel.querySelector('#javdb-dev-net-dict');
-        const devHideToggle = panel.querySelector('#javdb-dev-net-hide');
-        const devBlurToggle = panel.querySelector('#javdb-dev-blur');
-        const devDictUrl = panel.querySelector('#javdb-dev-net-dict-url');
-        const devHideUrl = panel.querySelector('#javdb-dev-net-hide-url');
-        const devDictLoad = panel.querySelector('#javdb-dev-net-dict-load');
-        const devHideLoad = panel.querySelector('#javdb-dev-net-hide-load');
-
-        const syncDeveloperUI = () => {
-            const enabled = !!config.developerModeEnabled;
-            if (devModeToggle) devModeToggle.checked = enabled;
-            if (devOptions) devOptions.style.display = enabled ? 'block' : 'none';
-            if (devDictToggle) devDictToggle.checked = !!config.devUseNetworkDict;
-            if (devHideToggle) devHideToggle.checked = !!config.devUseNetworkHide;
-            if (devBlurToggle) devBlurToggle.checked = !!config.devBlurCovers;
-            if (devDictUrl) devDictUrl.disabled = !enabled || !config.devUseNetworkDict;
-            if (devDictLoad) devDictLoad.disabled = !enabled || !config.devUseNetworkDict;
-            if (devHideUrl) devHideUrl.disabled = !enabled || !config.devUseNetworkHide;
-            if (devHideLoad) devHideLoad.disabled = !enabled || !config.devUseNetworkHide;
-        };
-
-        const setDeveloperModeEnabled = enabled => {
-            const wasEnabled = !!config.developerModeEnabled;
-            config.developerModeEnabled = !!enabled;
-            if (config.developerModeEnabled && !wasEnabled) {
-                config.devUseNetworkDict = false;
-                config.devUseNetworkHide = false;
-                config.devBlurCovers = true;
-                networkTranslations = Object.create(null);
-                rebuildActiveTranslations();
-            } else if (!config.developerModeEnabled && wasEnabled) {
-                config.devUseNetworkDict = false;
-                config.devUseNetworkHide = false;
-                config.devBlurCovers = false;
-                networkTranslations = Object.create(null);
-                networkHideRules = [];
-                rebuildActiveTranslations();
-                applyNetworkHideRules([]);
-                refreshLocalDictionaryTranslations();
-            }
-            saveConfig();
-            syncDeveloperUI();
-            applyDevCoverBlur();
-        };
-
-        if (devModeToggle) devModeToggle.addEventListener('change', () => {
-            setDeveloperModeEnabled(devModeToggle.checked);
-        });
-
-        if (devDictToggle) devDictToggle.addEventListener('change', async () => {
-            config.devUseNetworkDict = devDictToggle.checked;
-            if (!config.devUseNetworkDict) {
-                networkTranslations = Object.create(null);
-                refreshLocalDictionaryTranslations();
-            } else if (config.devNetworkDictUrl) {
-                const loaded = await loadNetworkDict(config.devNetworkDictUrl);
-                if (!loaded) {
-                    config.devUseNetworkDict = false;
-                    networkTranslations = Object.create(null);
-                    refreshLocalDictionaryTranslations();
-                }
-            }
-            saveConfig();
-            syncDeveloperUI();
-        });
-
-        if (devDictUrl) {
-            devDictUrl.value = config.devNetworkDictUrl || '';
-            devDictUrl.addEventListener('change', () => {
-                config.devNetworkDictUrl = devDictUrl.value.trim();
-                saveConfig();
-            });
-        }
-        if (devDictLoad) devDictLoad.addEventListener('click', async () => {
-            const url = (devDictUrl.value || '').trim();
-            if (!url.toLowerCase().endsWith('.txt')) {
-                alert('网络词库 URL 必须以 .txt 结尾');
-                return;
-            }
-            config.devNetworkDictUrl = url;
-            saveConfig();
-            if (config.devUseNetworkDict) {
-                const loaded = await loadNetworkDict(url);
-                if (!loaded) {
-                    config.devUseNetworkDict = false;
-                    networkTranslations = Object.create(null);
-                    refreshLocalDictionaryTranslations();
-                    saveConfig();
-                    syncDeveloperUI();
-                }
-            } else {
-                alert('URL 已保存。开启「使用网络词库」后加载。');
-            }
-        });
-
-        if (devHideToggle) devHideToggle.addEventListener('change', async () => {
-            config.devUseNetworkHide = devHideToggle.checked;
-            if (!config.devUseNetworkHide) {
-                networkHideRules = [];
-                applyNetworkHideRules([]);
-            } else if (config.devNetworkHideUrl) {
-                const loaded = await loadNetworkHideRules(config.devNetworkHideUrl);
-                if (!loaded) {
-                    config.devUseNetworkHide = false;
-                    networkHideRules = [];
-                    applyNetworkHideRules([]);
-                }
-            }
-            saveConfig();
-            syncDeveloperUI();
-        });
-
-        if (devHideUrl) {
-            devHideUrl.value = config.devNetworkHideUrl || '';
-            devHideUrl.addEventListener('change', () => {
-                config.devNetworkHideUrl = devHideUrl.value.trim();
-                saveConfig();
-            });
-        }
-        if (devHideLoad) devHideLoad.addEventListener('click', async () => {
-            const url = (devHideUrl.value || '').trim();
-            if (!url.toLowerCase().endsWith('.txt')) {
-                alert('网络净化规则 URL 必须以 .txt 结尾');
-                return;
-            }
-            config.devNetworkHideUrl = url;
-            saveConfig();
-            if (config.devUseNetworkHide) {
-                const loaded = await loadNetworkHideRules(url);
-                if (!loaded) {
-                    config.devUseNetworkHide = false;
-                    networkHideRules = [];
-                    applyNetworkHideRules([]);
-                    saveConfig();
-                    syncDeveloperUI();
-                }
-            } else {
-                alert('URL 已保存。开启「使用网络净化规则」后加载。');
-            }
-        });
-
-        if (devBlurToggle) devBlurToggle.addEventListener('change', () => {
-            config.devBlurCovers = devBlurToggle.checked;
-            saveConfig();
-            applyDevCoverBlur();
-        });
-        syncDeveloperUI();
-
-        // 翻译状态总览：图例与失败项一键重试。
-        const msLegendBtn = panel.querySelector('#javdb-ms-legend-btn');
-        const msLegend = panel.querySelector('#javdb-ms-st-legend');
-        if (msLegend) msLegend.classList.toggle('show', !!config.msStatusLegendOpen);
-        if (msLegendBtn) msLegendBtn.classList.toggle('on', !!config.msStatusLegendOpen);
-        if (msLegendBtn) msLegendBtn.addEventListener('click', () => {
-            config.msStatusLegendOpen = !config.msStatusLegendOpen;
-            if (msLegend) msLegend.classList.toggle('show', config.msStatusLegendOpen);
-            msLegendBtn.classList.toggle('on', config.msStatusLegendOpen);
-            saveConfig();
-        });
-        const retryFailedBtn = panel.querySelector('#javdb-ms-retry-failed');
-        if (retryFailedBtn) retryFailedBtn.addEventListener('click', () => retryFailedMsTranslations(true));
-
         // 更新重试按钮的禁用视觉状态（不改变实际配置值）
         function updateRetryButtonDisabledState(panelEl) {
             const retryToggle = panelEl.querySelector('.javdb-toggle[data-key="retryButton"]');
@@ -1946,6 +1863,395 @@
         document.body.appendChild(trigger);
     }  
   
+    // ==================== 即时生效控制面板（参考 linshi3） ====================
+    function createInstantPanel() {
+        if (document.getElementById('javdb-instant-panel')) return;
+
+        const style = document.createElement('style');
+        style.id = 'javdb-instant-panel-style';
+        style.textContent = `
+            #javdb-instant-panel{position:fixed;right:18px;bottom:18px;width:320px;z-index:2147483000;color:#eef5ff;user-select:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+            #javdb-instant-panel .jip-card{overflow:hidden;border-radius:17px;border:1px solid rgba(245,169,184,.32);background:linear-gradient(155deg,rgba(12,22,58,.97),rgba(5,10,30,.985));box-shadow:0 22px 50px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.1);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+            #javdb-instant-panel .jip-stripe{height:4px;background:linear-gradient(90deg,#5BCEFA 0 20%,#F5A9B8 20% 40%,#fff 40% 60%,#F5A9B8 60% 80%,#5BCEFA 80%)}
+            #javdb-instant-panel .jip-header{display:flex;align-items:center;gap:9px;padding:12px 13px;cursor:move;border-bottom:1px solid rgba(145,190,255,.13)}
+            #javdb-instant-panel .jip-brand{flex:1;min-width:0}
+            #javdb-instant-panel .jip-title{font-size:13px;font-weight:800;letter-spacing:.04em;background:linear-gradient(90deg,#5BCEFA,#fff 55%,#F5A9B8);-webkit-background-clip:text;background-clip:text;color:transparent}
+            #javdb-instant-panel .jip-subtitle{margin-top:2px;color:rgba(220,232,255,.55);font-size:10px}
+            #javdb-instant-panel .jip-head-btn,#javdb-instant-panel .jip-small-btn{border:1px solid rgba(91,206,250,.28);color:#b8e8ff;background:rgba(91,206,250,.09);border-radius:7px;padding:5px 8px;cursor:pointer;font-size:10px;white-space:nowrap}
+            #javdb-instant-panel .jip-content{max-height:min(78vh,760px);overflow:auto;padding:10px 12px 12px;scrollbar-width:thin;scrollbar-color:rgba(91,206,250,.35) transparent}
+            #javdb-instant-panel.is-collapsed .jip-content{display:none}
+            #javdb-instant-panel .jip-row{display:flex;align-items:center;gap:9px;min-height:46px;padding:7px 3px;border-bottom:1px solid rgba(180,205,255,.09)}
+            #javdb-instant-panel .jip-row-main{flex:1;min-width:0}
+            #javdb-instant-panel .jip-label{color:#f1f5ff;font-size:12px;font-weight:750}
+            #javdb-instant-panel .jip-desc{margin-top:3px;color:rgba(207,220,245,.57);font-size:10px;line-height:1.45}
+            #javdb-instant-panel .jip-switch{position:relative;flex:0 0 auto;width:39px;height:22px;display:inline-block}
+            #javdb-instant-panel .jip-switch input{position:absolute;opacity:0;width:1px;height:1px}
+            #javdb-instant-panel .jip-switch i{position:absolute;inset:0;border-radius:99px;cursor:pointer;background:rgba(180,195,220,.22);border:1px solid rgba(255,255,255,.14);transition:background .2s,border-color .2s}
+            #javdb-instant-panel .jip-switch i:after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#aab6ca;transition:transform .2s,background .2s}
+            #javdb-instant-panel .jip-switch input:checked+i{background:linear-gradient(100deg,rgba(91,206,250,.75),rgba(245,169,184,.72));border-color:rgba(175,225,255,.6)}
+            #javdb-instant-panel .jip-switch input:checked+i:after{transform:translateX(17px);background:#fff}
+            #javdb-instant-panel .jip-switch input:focus-visible+i{outline:2px solid #5BCEFA;outline-offset:2px}
+            #javdb-instant-panel .jip-view-title{display:flex;align-items:center;gap:8px;padding:2px 0 9px;color:#dff5ff;font-size:12px;font-weight:800}
+            #javdb-instant-panel .jip-view-title button{border:0;color:#9bdcf8;background:transparent;font-size:12px;cursor:pointer;padding:3px 6px 3px 0}
+            #javdb-instant-panel .jip-purify-item{padding:9px 2px;border-bottom:1px solid rgba(180,205,255,.09)}
+            #javdb-instant-panel .jip-purify-item .jip-row{min-height:0;padding:0;border:0}
+            #javdb-instant-panel .jip-purify-item.is-disabled{opacity:.42}
+            #javdb-instant-panel .jip-dev-options{display:none;margin:8px 0 10px;padding:8px 9px 4px;border:1px solid rgba(91,206,250,.18);border-radius:11px;background:rgba(91,206,250,.045)}
+            #javdb-instant-panel .jip-dev-options.open{display:block}
+            #javdb-instant-panel .jip-url-row{margin:4px 0 10px 36px}
+            #javdb-instant-panel .jip-url-row input{width:100%;box-sizing:border-box;padding:7px 8px;border-radius:6px;border:1px solid rgba(91,206,250,.35);background:rgba(0,0,0,.24);color:#eef5ff;font-size:10px}
+            #javdb-instant-panel .jip-url-row input:disabled{opacity:.45}
+            #javdb-instant-panel .jip-url-row button{width:100%;margin-top:5px;padding:6px;border:0;border-radius:6px;background:linear-gradient(90deg,rgba(91,206,250,.68),rgba(245,169,184,.68));color:#07142d;font-weight:800;font-size:10px;cursor:pointer}
+            #javdb-instant-panel .jip-url-row button:disabled{opacity:.35;cursor:not-allowed}
+            #javdb-instant-panel .jip-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:9px;padding-top:8px;border-top:1px solid rgba(180,205,255,.1)}
+            #javdb-instant-panel .jip-footer button{border:1px solid rgba(91,206,250,.24);background:rgba(91,206,250,.07);color:#b6eaff;border-radius:7px;padding:6px 8px;font-size:10px;cursor:pointer}
+            #javdb-instant-panel .jip-note{color:rgba(207,220,245,.48);font-size:9px;line-height:1.5}
+            #javdb-instant-panel #javdb-ms-st-box{margin-top:10px}
+            #javdb-instant-panel #javdb-ms-st-legend{display:none}
+            #javdb-instant-panel #javdb-ms-st-legend.show{display:block}
+            @media(max-width:600px){#javdb-instant-panel{right:8px;bottom:8px;width:min(320px,calc(100vw - 16px))}}
+        `;
+        document.head.appendChild(style);
+
+        const panel = document.createElement('div');
+        panel.id = 'javdb-instant-panel';
+        panel.innerHTML = `
+            <div class="jip-card">
+                <div class="jip-stripe"></div>
+                <div class="jip-header" id="jip-drag-handle">
+                    <div style="font-size:19px;">🌐</div>
+                    <div class="jip-brand"><div class="jip-title">JavDB 增强助手</div><div class="jip-subtitle">即时生效控制面板</div></div>
+                    <button class="jip-head-btn" id="jip-minimize" type="button">收起</button>
+                </div>
+                <div class="jip-content" id="jip-content">
+                    <div id="jip-main-view">
+                        <div class="jip-row"><div class="jip-row-main"><div class="jip-label">页面简中汉化</div><div class="jip-desc">即时开启或关闭简体中文映射与 Google 翻译。</div></div><label class="jip-switch"><input id="jip-translation" type="checkbox"><i></i></label></div>
+                        <div class="jip-row"><div class="jip-row-main"><div class="jip-label">净化页面</div><div class="jip-desc" id="jip-purify-desc">统一控制隐藏与推广清理功能。</div></div><button id="jip-purify-details" class="jip-small-btn" type="button">详细设置 ›</button><label class="jip-switch"><input id="jip-purify" type="checkbox"><i></i></label></div>
+                        <div class="jip-row"><div class="jip-row-main"><div class="jip-label">显示翻译状态标记</div><div class="jip-desc">显示排队、翻译中、失败及引擎拒译标记。</div></div><label class="jip-switch"><input id="jip-status-marks" type="checkbox"><i></i></label></div>
+                        <div class="jip-row"><div class="jip-row-main"><div class="jip-label">开发者模式</div><div class="jip-desc" id="jip-dev-desc">高级网络词库、网络净化规则与封面隐私保护。</div></div><label class="jip-switch"><input id="jip-dev-mode" type="checkbox"><i></i></label></div>
+                        <div class="jip-dev-options" id="jip-dev-options">
+                            <div class="jip-row"><div class="jip-row-main"><div class="jip-label">使用网络词库</div><div class="jip-desc">启用后使用 TXT/JSON 网络词库。</div></div><label class="jip-switch"><input id="jip-dev-net-dict" type="checkbox"><i></i></label></div>
+                            <div class="jip-url-row"><input id="jip-dev-net-dict-url" type="text" placeholder="请输入网络词库 TXT/JSON URL"><button id="jip-dev-net-dict-load" type="button">加载网络词库</button></div>
+                            <div class="jip-row"><div class="jip-row-main"><div class="jip-label">使用网络净化规则</div><div class="jip-desc">从 TXT/JSON 载入 CSS 选择器并隐藏匹配元素。</div></div><label class="jip-switch"><input id="jip-dev-net-hide" type="checkbox"><i></i></label></div>
+                            <div class="jip-url-row"><input id="jip-dev-net-hide-url" type="text" placeholder="请输入网络净化规则 TXT/JSON URL"><button id="jip-dev-net-hide-load" type="button">加载网络净化规则</button></div>
+                            <div class="jip-row"><div class="jip-row-main"><div class="jip-label">封面模糊处理</div><div class="jip-desc">模糊图片，鼠标悬停时恢复清晰。</div></div><label class="jip-switch"><input id="jip-dev-blur" type="checkbox"><i></i></label></div>
+                        </div>
+                        <div id="javdb-ms-st-box" class="javdb-ms-st-box">
+                            <div class="javdb-ms-st-head"><span class="javdb-ms-st-title">Google 翻译状态总览</span><button id="javdb-ms-legend-btn" class="javdb-ms-st-btn" type="button">图例</button></div>
+                            <div class="javdb-ms-st-bar"><i id="javdb-ms-st-fill" class="javdb-ms-st-bar-fill"></i></div>
+                            <div class="javdb-ms-st-chips">
+                                <div class="javdb-ms-st-chip done">✓ 已翻译<b id="javdb-ms-num-done">0</b></div>
+                                <div class="javdb-ms-st-chip busy">◌ 排队/翻译中<b><span id="javdb-ms-num-pending">0</span>/<span id="javdb-ms-num-working">0</span></b></div>
+                                <div class="javdb-ms-st-chip fail">⚠ 失败<b id="javdb-ms-num-failed">0</b></div>
+                                <div class="javdb-ms-st-chip same">⊘ 拒译<b id="javdb-ms-num-same">0</b></div>
+                            </div>
+                            <div class="javdb-ms-st-actions"><button id="javdb-ms-retry-failed" type="button" disabled>一键重试失败项</button></div>
+                            <div id="javdb-ms-st-legend" class="javdb-ms-st-legend">
+                                <div><strong>蓝粉白渐变</strong>翻译完成</div><div><strong>淡蓝点线</strong>排队中</div>
+                                <div><strong>蓝色波浪</strong>正在翻译</div><div><strong>玫红警示</strong>翻译失败，可重试</div>
+                                <div><strong>灰色 ⊘</strong>引擎返回原文，按拒译/无需翻译处理</div>
+                            </div>
+                        </div>
+                        <div class="jip-footer"><span class="jip-note">设置变更会自动保存</span><button id="jip-open-settings" type="button">全部设置</button></div>
+                    </div>
+                    <div id="jip-purify-view" style="display:none">
+                        <div class="jip-view-title"><button id="jip-purify-back" type="button">← 返回</button><span>净化页面 · 详细设置</span></div>
+                        <div class="jip-note">保留各项独立开关与原有说明；关闭「净化页面」总开关时，子项设置保留但暂不生效。</div>
+                        <div id="jip-purify-options"></div>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(panel);
+
+        // 二级面板沿用原设置里的名称和完整介绍。
+        const options = [
+            ['hideBanner','自动关闭应用推广横幅','自动点击底部 APP 下载推广横幅的关闭按钮。'],
+            ['hideVipItems','隐藏会员专属控件','隐藏“更多短评需 VIP 或 App 查看”提示、原生相关清单、可播放、中字可播放、LTX 破解磁链/可播放等 VIP 控件。'],
+            ['hideFooter','隐藏页脚导航栏','隐藏底部导航栏。'],
+            ['hideFloatButtons','隐藏悬浮按钮','隐藏右下角磁链下载、TOP 按钮。'],
+            ['hidePaymentLog','隐藏支付记录','隐藏支付记录链接。'],
+            ['hideVipLink','隐藏成为 VIP','隐藏“成为 VIP”链接。'],
+            ['hideFeedback','隐藏反馈入口','隐藏顶部反馈链接。'],
+            ['hideTheporndude','隐藏 ThePornDude','隐藏 ThePornDude 链接。'],
+            ['hideAISexyGirlfriend','隐藏 AI 情色女友入口','隐藏 AI 情色女友入口。'],
+            ['hideTopNavExtras','隐藏顶部外部功能区','隐藏顶部域名/公告栏，以及磁链页顶部的官方 App、加入 TG 频道推广按钮。'],
+            ['hideSearchKeywords','隐藏热搜关键词列表','隐藏搜索栏下方的热搜关键词（LUXU、VR、无码流出等）区域。'],
+            ['hideMagnetSubmit','隐藏提交磁链控件','隐藏磁链页面的“提交磁链”按钮和顶部导航栏的“提交的磁链”链接。']
+        ];
+        const optionHost = panel.querySelector('#jip-purify-options');
+        options.forEach(item => {
+            const row = document.createElement('div');
+            row.className = 'jip-purify-item';
+            const main = document.createElement('div');
+            main.className = 'jip-row-main';
+            const label = document.createElement('div');
+            label.className = 'jip-label';
+            label.textContent = item[1];
+            const desc = document.createElement('div');
+            desc.className = 'jip-desc';
+            desc.textContent = item[2];
+            main.append(label,desc);
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.className = 'jip-purify-toggle';
+            input.dataset.key = item[0];
+            const switchLabel = document.createElement('label');
+            switchLabel.className = 'jip-switch';
+            switchLabel.append(input,document.createElement('i'));
+            const inner = document.createElement('div');
+            inner.className = 'jip-row';
+            inner.append(main,switchLabel);
+            row.appendChild(inner);
+            optionHost.appendChild(row);
+        });
+
+        const $ = selector => panel.querySelector(selector);
+        const syncPanel = () => {
+            $('#jip-translation').checked = !!config.translation;
+            $('#jip-purify').checked = config.purifyPage !== false;
+            $('#jip-status-marks').checked = !!config.translationStatusMarks;
+            $('#jip-dev-mode').checked = !!config.developerModeEnabled;
+            $('#jip-dev-options').classList.toggle('open',!!config.developerModeEnabled);
+            $('#jip-dev-desc').textContent = config.developerModeEnabled
+                ? '已开启：网络词库、网络净化规则与封面模糊选项可用。'
+                : '高级网络词库、网络净化规则与封面隐私保护。';
+            $('#jip-dev-net-dict').checked = !!config.devUseNetworkDict;
+            $('#jip-dev-net-hide').checked = !!config.devUseNetworkHide;
+            $('#jip-dev-blur').checked = !!config.devBlurCovers;
+            $('#jip-dev-net-dict-url').value = config.devNetworkDictUrl || '';
+            $('#jip-dev-net-hide-url').value = config.devNetworkHideUrl || '';
+            $('#jip-dev-net-dict-url').disabled = !config.developerModeEnabled || !config.devUseNetworkDict;
+            $('#jip-dev-net-dict-load').disabled = !config.developerModeEnabled || !config.devUseNetworkDict;
+            $('#jip-dev-net-hide-url').disabled = !config.developerModeEnabled || !config.devUseNetworkHide;
+            $('#jip-dev-net-hide-load').disabled = !config.developerModeEnabled || !config.devUseNetworkHide;
+            $('#jip-purify-desc').textContent = config.purifyPage === false
+                ? '已暂停净化；各子选项设置仍会保留。'
+                : '净化主开关已启用；可进入详细设置管理各隐藏项目。';
+            panel.querySelectorAll('.jip-purify-toggle').forEach(input => {
+                input.checked = !!config[input.dataset.key];
+                input.disabled = config.purifyPage === false;
+                input.closest('.jip-purify-item').classList.toggle('is-disabled',input.disabled);
+            });
+            renderMsTranslationStats();
+        };
+
+        $('#jip-translation').addEventListener('change',e => {
+            config.translation = e.target.checked;
+            saveConfig();
+            if (config.translation) {
+                translationStatus.success = runTranslation();
+                if (!translationStatus.success) setupAutoRetry();
+                translateTextNodes(document.body);
+                translatePlaceholders();
+                translateTitle();
+                translateButtonValues();
+                translateTooltipAttributes();
+                translateTitleAttributes();
+                translateDataConfirmAttributes();
+                setTimeout(runMsTranslation,0);
+            } else {
+                clearTimeout(msAutoRetryTimer);
+                msAutoRetryRound = 0;
+                restoreInstantTranslations();
+            }
+            syncPanel();
+        });
+
+        $('#jip-purify').addEventListener('change',e => {
+            config.purifyPage = e.target.checked;
+            saveConfig();
+            applyInstantPurifySettings();
+            syncPanel();
+        });
+
+        $('#jip-status-marks').addEventListener('change',e => {
+            config.translationStatusMarks = e.target.checked;
+            saveConfig();
+            refreshMsStatusDecorations();
+            syncPanel();
+        });
+
+        $('#jip-dev-mode').addEventListener('change',e => {
+            const wasEnabled = !!config.developerModeEnabled;
+            config.developerModeEnabled = e.target.checked;
+            if (config.developerModeEnabled && !wasEnabled) {
+                config.devUseNetworkDict = false;
+                config.devUseNetworkHide = false;
+                config.devBlurCovers = true;
+                networkTranslations = Object.create(null);
+                rebuildActiveTranslations();
+            } else if (!config.developerModeEnabled && wasEnabled) {
+                config.devUseNetworkDict = false;
+                config.devUseNetworkHide = false;
+                config.devBlurCovers = false;
+                networkTranslations = Object.create(null);
+                networkHideRules = [];
+                rebuildActiveTranslations();
+                applyNetworkHideRules([]);
+                refreshLocalDictionaryTranslations();
+            }
+            saveConfig();
+            syncPanel();
+            applyDevCoverBlur();
+        });
+
+        $('#jip-dev-net-dict').addEventListener('change',async e => {
+            config.devUseNetworkDict = e.target.checked;
+            if (!config.devUseNetworkDict) {
+                networkTranslations = Object.create(null);
+                refreshLocalDictionaryTranslations();
+            } else if (config.devNetworkDictUrl) {
+                const loaded = await loadNetworkDict(config.devNetworkDictUrl);
+                if (!loaded) {
+                    config.devUseNetworkDict = false;
+                    networkTranslations = Object.create(null);
+                    refreshLocalDictionaryTranslations();
+                }
+            }
+            saveConfig();
+            syncPanel();
+            if (config.devUseNetworkDict && config.translation) setTimeout(runMsTranslation,0);
+        });
+        $('#jip-dev-net-dict-url').addEventListener('change',e => {
+            config.devNetworkDictUrl = e.target.value.trim();
+            saveConfig();
+        });
+        $('#jip-dev-net-dict-load').addEventListener('click',async () => {
+            const url = ($('#jip-dev-net-dict-url').value || '').trim();
+            if (!url.toLowerCase().endsWith('.txt')) {
+                alert('网络词库 URL 必须以 .txt 结尾');
+                return;
+            }
+            config.devNetworkDictUrl = url;
+            saveConfig();
+            if (config.devUseNetworkDict) {
+                const loaded = await loadNetworkDict(url);
+                if (!loaded) {
+                    config.devUseNetworkDict = false;
+                    networkTranslations = Object.create(null);
+                    refreshLocalDictionaryTranslations();
+                    saveConfig();
+                    syncPanel();
+                }
+            } else alert('URL 已保存。开启「使用网络词库」后加载。');
+        });
+
+        $('#jip-dev-net-hide').addEventListener('change',async e => {
+            config.devUseNetworkHide = e.target.checked;
+            if (!config.devUseNetworkHide) {
+                networkHideRules = [];
+                applyNetworkHideRules([]);
+            } else if (config.devNetworkHideUrl) {
+                const loaded = await loadNetworkHideRules(config.devNetworkHideUrl);
+                if (!loaded) {
+                    config.devUseNetworkHide = false;
+                    networkHideRules = [];
+                    applyNetworkHideRules([]);
+                }
+            }
+            saveConfig();
+            syncPanel();
+        });
+        $('#jip-dev-net-hide-url').addEventListener('change',e => {
+            config.devNetworkHideUrl = e.target.value.trim();
+            saveConfig();
+        });
+        $('#jip-dev-net-hide-load').addEventListener('click',async () => {
+            const url = ($('#jip-dev-net-hide-url').value || '').trim();
+            if (!url.toLowerCase().endsWith('.txt')) {
+                alert('网络净化规则 URL 必须以 .txt 结尾');
+                return;
+            }
+            config.devNetworkHideUrl = url;
+            saveConfig();
+            if (config.devUseNetworkHide) {
+                const loaded = await loadNetworkHideRules(url);
+                if (!loaded) {
+                    config.devUseNetworkHide = false;
+                    networkHideRules = [];
+                    applyNetworkHideRules([]);
+                    saveConfig();
+                    syncPanel();
+                }
+            } else alert('URL 已保存。开启「使用网络净化规则」后加载。');
+        });
+
+        $('#jip-dev-blur').addEventListener('change',e => {
+            config.devBlurCovers = e.target.checked;
+            saveConfig();
+            applyDevCoverBlur();
+        });
+
+        panel.querySelectorAll('.jip-purify-toggle').forEach(input => {
+            input.addEventListener('change',() => {
+                config[input.dataset.key] = input.checked;
+                saveConfig();
+                applyInstantPurifySettings();
+                syncPanel();
+            });
+        });
+
+        $('#jip-purify-details').addEventListener('click',() => {
+            $('#jip-main-view').style.display = 'none';
+            $('#jip-purify-view').style.display = 'block';
+            $('#jip-content').scrollTop = 0;
+        });
+        $('#jip-purify-back').addEventListener('click',() => {
+            $('#jip-purify-view').style.display = 'none';
+            $('#jip-main-view').style.display = 'block';
+        });
+        $('#javdb-ms-legend-btn').addEventListener('click',() => {
+            config.msStatusLegendOpen = !config.msStatusLegendOpen;
+            $('#javdb-ms-st-legend').classList.toggle('show',!!config.msStatusLegendOpen);
+            $('#javdb-ms-legend-btn').classList.toggle('on',!!config.msStatusLegendOpen);
+            saveConfig();
+        });
+        $('#javdb-ms-retry-failed').addEventListener('click',() => retryFailedMsTranslations(true));
+        $('#jip-open-settings').addEventListener('click',() => {
+            const settings = document.querySelector('.javdb-settings-panel');
+            const overlay = document.querySelector('.javdb-settings-overlay');
+            if (settings && overlay) {
+                settings.classList.add('active');
+                overlay.classList.add('active');
+            }
+        });
+        $('#jip-minimize').addEventListener('click',e => {
+            e.stopPropagation();
+            panel.classList.toggle('is-collapsed');
+            $('#jip-minimize').textContent = panel.classList.contains('is-collapsed') ? '展开' : '收起';
+        });
+
+        // 支持拖动悬浮面板，避免遮挡页面主体内容。
+        const handle = $('#jip-drag-handle');
+        let dragState = null;
+        handle.addEventListener('pointerdown',e => {
+            if (e.target.closest('button,input,label')) return;
+            const rect = panel.getBoundingClientRect();
+            dragState = {x:e.clientX,y:e.clientY,left:rect.left,top:rect.top,id:e.pointerId};
+            panel.style.left = rect.left + 'px';
+            panel.style.top = rect.top + 'px';
+            panel.style.right = 'auto';
+            panel.style.bottom = 'auto';
+            try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+        });
+        handle.addEventListener('pointermove',e => {
+            if (!dragState || dragState.id !== e.pointerId) return;
+            const left = Math.max(4,Math.min(window.innerWidth-panel.offsetWidth-4,dragState.left+e.clientX-dragState.x));
+            const top = Math.max(4,Math.min(window.innerHeight-48,dragState.top+e.clientY-dragState.y));
+            panel.style.left = left + 'px';
+            panel.style.top = top + 'px';
+        });
+        const endDrag = e => { if (dragState && (!e || dragState.id === e.pointerId)) dragState = null; };
+        handle.addEventListener('pointerup',endDrag);
+        handle.addEventListener('pointercancel',endDrag);
+
+        $('#javdb-ms-st-legend').classList.toggle('show',!!config.msStatusLegendOpen);
+        $('#javdb-ms-legend-btn').classList.toggle('on',!!config.msStatusLegendOpen);
+        syncPanel();
+        applyInstantPurifySettings();
+    }
+
     // ==================== 功能实现 ====================  
     
     // ==================== 🚀 弹窗方式打开页面 ====================
@@ -4654,11 +4960,13 @@
             '.movie-list .box .cover img',
             '.tile-item .thumb img',
             '.article-item .thumb img',
+            '.article-item .cover img',
             '#recommend-container .item > a img',
             '.column-video-cover img.video-cover',
             '.preview-images .preview-video-container img.video-cover',
             '.preview-images a.tile-item > img',
-            '.preview-images .tile-item img'
+            '.preview-images .tile-item img',
+            '.fancybox__slide.has-image img.fancybox-image'
         ].join(',');
 
         const hoverTargets = [
@@ -4666,12 +4974,16 @@
             '.movie-list .box .cover img:hover',
             '.tile-item .thumb img:hover',
             '.article-item .thumb img:hover',
+            '.article-item .cover img:hover',
+            '.article-item:hover .cover img',
             '#recommend-container .item > a:hover img',
             '.column-video-cover img.video-cover:hover',
             '.column-video-cover a:hover img.video-cover',
             '.preview-images .preview-video-container:hover img.video-cover',
             '.preview-images a.tile-item:hover > img',
-            '.preview-images .tile-item:hover img'
+            '.preview-images .tile-item:hover img',
+            '.fancybox__slide.has-image img.fancybox-image:hover',
+            '.fancybox__slide.has-image:hover img.fancybox-image'
         ].join(',');
 
         style.textContent =
@@ -4739,7 +5051,7 @@
         inputs.forEach(input => {
             const placeholder = input.getAttribute('placeholder');
             if (placeholder) {
-                input.setAttribute('placeholder', replaceWithMapping(placeholder, translations));
+                setInstantTranslatedAttribute(input, 'placeholder', placeholder);
             }
         });
     }  
@@ -4749,7 +5061,11 @@
         if (!config.translation) return;
         const titleElement = document.querySelector('title');
         if (titleElement) {
-            titleElement.innerText = replaceWithMapping(titleElement.innerText, translations);
+            setInstantTranslatedText(
+                titleElement,
+                titleElement.textContent,
+                replaceWithMapping(titleElement.textContent, translations)
+            );
         }
     }  
   
@@ -4760,11 +5076,11 @@
         buttons.forEach(button => {
             const value = button.getAttribute('value');
             if (value) {
-                button.setAttribute('value', replaceWithMapping(value, translations));
+                setInstantTranslatedAttribute(button, 'value', value);
             }
             const disableWith = button.getAttribute('data-disable-with');
             if (disableWith) {
-                button.setAttribute('data-disable-with', replaceWithMapping(disableWith, translations));
+                setInstantTranslatedAttribute(button, 'data-disable-with', disableWith);
             }
         });
     }  
@@ -4776,7 +5092,7 @@
         elementsWithTooltip.forEach(el => {
             const tooltip = el.getAttribute('data-tooltip');
             if (tooltip) {
-                el.setAttribute('data-tooltip', replaceWithMapping(tooltip, translations));
+                setInstantTranslatedAttribute(el, 'data-tooltip', tooltip);
             }
         });
     }  
@@ -4794,7 +5110,7 @@
             }
             
             if (titleAttr) {
-                el.setAttribute('title', replaceWithMapping(titleAttr, translations));
+                setInstantTranslatedAttribute(el, 'title', titleAttr);
             }
         });
     }  
@@ -4806,7 +5122,7 @@
         elementsWithDataConfirm.forEach(el => {
             const confirmText = el.getAttribute('data-confirm');
             if (confirmText) {
-                el.setAttribute('data-confirm', replaceWithMapping(confirmText, translations));
+                setInstantTranslatedAttribute(el, 'data-confirm', confirmText);
             }
         });
     }  
@@ -4827,7 +5143,7 @@
     // 网站控制器(app-banner#close)点击后写入 hide_app_banner_v2 cookie(30天)并隐藏横幅；
     // 若点击时 Stimulus 控制器尚未接管则点击无效，故持续补点，直到 cookie 写入或超时
     function autoClickAppBannerCloseFast() {
-        if (!config.hideBanner) return;
+        if (!isPurifyFeatureEnabled('hideBanner')) return;
         if (autoClickAppBannerCloseFast._timer) return;
         const started = Date.now();
         let lastClick = 0;
@@ -5225,11 +5541,19 @@
   
     // 恢复原始MutationObserver，但添加安全检查以避免错误（针对隐藏VIP链接的逗号修复）
     function setupVipLinkObserver() {
-        if (!config.hideVipLink) return;
-        new MutationObserver(() => {
+        if (!isPurifyFeatureEnabled('hideVipLink')) {
+            if (setupVipLinkObserver._observer) {
+                setupVipLinkObserver._observer.disconnect();
+                setupVipLinkObserver._observer = null;
+            }
+            return;
+        }
+        if (setupVipLinkObserver._observer) return;
+        setupVipLinkObserver._observer = new MutationObserver(() => {
             let n = document.querySelector('a[href="/plans"]');
             if(n) n.previousSibling?.nodeType===3&&(n.previousSibling.textContent=n.previousSibling.textContent.replace(/[,，]\s*$/, ''));
-        }).observe(document.body || document, {childList: true, subtree: true});
+        });
+        setupVipLinkObserver._observer.observe(document.body || document, {childList: true, subtree: true});
     }  
 
     // ==================== 503 自动重载 ====================
@@ -6936,6 +7260,7 @@
                                 const span = document.createElement('span');
                                 span.className = 'ms-translated-text';
                                 span.textContent = finalText;
+                                span.dataset.msOriginalText = ref.original;
                                 ref.node.parentNode.replaceChild(span, ref.node);
                                 outcome.success = true;
                             } else {
@@ -6998,17 +7323,9 @@
             // 【已删除】autoClickAgeVerificationFast() 不能放在这里，否则会创建无数个定时器导致卡死
             
             // 自动关闭应用推广横幅（横幅动态注入且尚未写入关闭 cookie 时重新拉起检查）
-            if (config.hideBanner && !document.cookie.includes('hide_app_banner_v2=') && document.querySelector('aside.app-banner')) {
-                autoClickAppBannerCloseFast();
-            }
-            // 从顶部域名栏检测最新域名（须在"隐藏顶部外部功能区"移除域名栏之前执行）
+            // 先检测域名，再执行可恢复的净化规则。
             detectLatestDomain();
-            if (config.hideTopNavExtras) {
-                document.querySelectorAll('nav.sub-header, div.top-meta').forEach(el => el.remove()); 
-            }
-            if (config.hideSearchKeywords) {
-                document.querySelectorAll('div.search-recent-keywords').forEach(el => el.remove()); 
-            }
+            applyInstantPurifySettings();
             if (config.fixVipCover) {
                 fixMemberExclusiveVideo(); 
             }
@@ -7117,6 +7434,7 @@
         if (document.body) {
             const { panel, overlay } = createSettingsPanel();
             createSettingsTrigger(panel, overlay);
+            createInstantPanel();
             ensureMsStatusStyles();
             renderMsTranslationStats();
             
