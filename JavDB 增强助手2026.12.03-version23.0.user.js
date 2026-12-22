@@ -59,6 +59,12 @@
         retryButton: true,           // 显示重新翻译按钮（默认开启）
         translationStatusMarks: true, // Google 翻译状态分级标记
         msStatusLegendOpen: false,    // 翻译状态图例展开状态
+        developerModeEnabled: false, // 开发者模式
+        devUseNetworkDict: false,    // 使用网络词库
+        devNetworkDictUrl: '',       // 网络词库 TXT URL
+        devUseNetworkHide: false,    // 使用网络净化规则
+        devNetworkHideUrl: '',       // 网络净化规则 TXT URL
+        devBlurCovers: false,        // 封面模糊处理
         autoReload503: true,         // 503错误页自动重载（默认开启）
         downloadMark: true,          // 已下载标记（默认开启）
         loadReviews: false,          // 查看评论信息（默认关闭）
@@ -1409,6 +1415,35 @@
                     </select>
                 </div>
             </div>` : ''}
+            <div class="javdb-settings-section" id="javdb-dev-section">
+                <h3>🛠️ 开发者选项</h3>
+                <div class="javdb-dev-row">
+                    <div><label for="javdb-dev-mode">启用开发者模式</label><p>高级词库、远程净化规则与封面隐私保护</p></div>
+                    <input id="javdb-dev-mode" class="javdb-dev-check" type="checkbox">
+                </div>
+                <div id="javdb-dev-options" style="display:none;">
+                    <div class="javdb-dev-row">
+                        <div><label for="javdb-dev-net-dict">使用网络词库</label><p>启用后使用 TXT 词库替代内置本地映射</p></div>
+                        <input id="javdb-dev-net-dict" class="javdb-dev-check" type="checkbox">
+                    </div>
+                    <div class="javdb-dev-sub">
+                        <input id="javdb-dev-net-dict-url" class="javdb-dev-url" type="text" placeholder="请输入以 .txt 结尾的词库 URL">
+                        <button id="javdb-dev-net-dict-load" class="javdb-dev-load" type="button">加载网络词库</button>
+                    </div>
+                    <div class="javdb-dev-row">
+                        <div><label for="javdb-dev-net-hide">使用网络净化规则</label><p>从 TXT 载入 CSS 选择器并隐藏匹配元素</p></div>
+                        <input id="javdb-dev-net-hide" class="javdb-dev-check" type="checkbox">
+                    </div>
+                    <div class="javdb-dev-sub">
+                        <input id="javdb-dev-net-hide-url" class="javdb-dev-url" type="text" placeholder="请输入以 .txt 结尾的净化规则 URL">
+                        <button id="javdb-dev-net-hide-load" class="javdb-dev-load" type="button">加载网络净化规则</button>
+                    </div>
+                    <div class="javdb-dev-row">
+                        <div><label for="javdb-dev-blur">封面模糊处理</label><p>模糊影片封面，鼠标悬停时恢复清晰</p></div>
+                        <input id="javdb-dev-blur" class="javdb-dev-check" type="checkbox">
+                    </div>
+                </div>
+            </div>
             <div class="javdb-settings-section">
                 <h3>💾 数据备份与恢复</h3>
                 <p>包含：功能开关设置、已下载标记列表（含链接/系列）</p>
@@ -1454,6 +1489,157 @@
             overlay.classList.remove('active');    
         };    
   
+        // 开发者模式：子功能状态与设置面板同步。
+        const devModeToggle = panel.querySelector('#javdb-dev-mode');
+        const devOptions = panel.querySelector('#javdb-dev-options');
+        const devDictToggle = panel.querySelector('#javdb-dev-net-dict');
+        const devHideToggle = panel.querySelector('#javdb-dev-net-hide');
+        const devBlurToggle = panel.querySelector('#javdb-dev-blur');
+        const devDictUrl = panel.querySelector('#javdb-dev-net-dict-url');
+        const devHideUrl = panel.querySelector('#javdb-dev-net-hide-url');
+        const devDictLoad = panel.querySelector('#javdb-dev-net-dict-load');
+        const devHideLoad = panel.querySelector('#javdb-dev-net-hide-load');
+
+        const syncDeveloperUI = () => {
+            const enabled = !!config.developerModeEnabled;
+            if (devModeToggle) devModeToggle.checked = enabled;
+            if (devOptions) devOptions.style.display = enabled ? 'block' : 'none';
+            if (devDictToggle) devDictToggle.checked = !!config.devUseNetworkDict;
+            if (devHideToggle) devHideToggle.checked = !!config.devUseNetworkHide;
+            if (devBlurToggle) devBlurToggle.checked = !!config.devBlurCovers;
+            if (devDictUrl) devDictUrl.disabled = !enabled || !config.devUseNetworkDict;
+            if (devDictLoad) devDictLoad.disabled = !enabled || !config.devUseNetworkDict;
+            if (devHideUrl) devHideUrl.disabled = !enabled || !config.devUseNetworkHide;
+            if (devHideLoad) devHideLoad.disabled = !enabled || !config.devUseNetworkHide;
+        };
+
+        const setDeveloperModeEnabled = enabled => {
+            const wasEnabled = !!config.developerModeEnabled;
+            config.developerModeEnabled = !!enabled;
+            if (config.developerModeEnabled && !wasEnabled) {
+                config.devUseNetworkDict = false;
+                config.devUseNetworkHide = false;
+                config.devBlurCovers = true;
+                networkTranslations = Object.create(null);
+                rebuildActiveTranslations();
+            } else if (!config.developerModeEnabled && wasEnabled) {
+                config.devUseNetworkDict = false;
+                config.devUseNetworkHide = false;
+                config.devBlurCovers = false;
+                networkTranslations = Object.create(null);
+                networkHideRules = [];
+                rebuildActiveTranslations();
+                applyNetworkHideRules([]);
+                refreshLocalDictionaryTranslations();
+            }
+            saveConfig();
+            syncDeveloperUI();
+            applyDevCoverBlur();
+        };
+
+        if (devModeToggle) devModeToggle.addEventListener('change', () => {
+            setDeveloperModeEnabled(devModeToggle.checked);
+        });
+
+        if (devDictToggle) devDictToggle.addEventListener('change', async () => {
+            config.devUseNetworkDict = devDictToggle.checked;
+            if (!config.devUseNetworkDict) {
+                networkTranslations = Object.create(null);
+                refreshLocalDictionaryTranslations();
+            } else if (config.devNetworkDictUrl) {
+                const loaded = await loadNetworkDict(config.devNetworkDictUrl);
+                if (!loaded) {
+                    config.devUseNetworkDict = false;
+                    networkTranslations = Object.create(null);
+                    refreshLocalDictionaryTranslations();
+                }
+            }
+            saveConfig();
+            syncDeveloperUI();
+        });
+
+        if (devDictUrl) {
+            devDictUrl.value = config.devNetworkDictUrl || '';
+            devDictUrl.addEventListener('change', () => {
+                config.devNetworkDictUrl = devDictUrl.value.trim();
+                saveConfig();
+            });
+        }
+        if (devDictLoad) devDictLoad.addEventListener('click', async () => {
+            const url = (devDictUrl.value || '').trim();
+            if (!url.toLowerCase().endsWith('.txt')) {
+                alert('网络词库 URL 必须以 .txt 结尾');
+                return;
+            }
+            config.devNetworkDictUrl = url;
+            saveConfig();
+            if (config.devUseNetworkDict) {
+                const loaded = await loadNetworkDict(url);
+                if (!loaded) {
+                    config.devUseNetworkDict = false;
+                    networkTranslations = Object.create(null);
+                    refreshLocalDictionaryTranslations();
+                    saveConfig();
+                    syncDeveloperUI();
+                }
+            } else {
+                alert('URL 已保存。开启「使用网络词库」后加载。');
+            }
+        });
+
+        if (devHideToggle) devHideToggle.addEventListener('change', async () => {
+            config.devUseNetworkHide = devHideToggle.checked;
+            if (!config.devUseNetworkHide) {
+                networkHideRules = [];
+                applyNetworkHideRules([]);
+            } else if (config.devNetworkHideUrl) {
+                const loaded = await loadNetworkHideRules(config.devNetworkHideUrl);
+                if (!loaded) {
+                    config.devUseNetworkHide = false;
+                    networkHideRules = [];
+                    applyNetworkHideRules([]);
+                }
+            }
+            saveConfig();
+            syncDeveloperUI();
+        });
+
+        if (devHideUrl) {
+            devHideUrl.value = config.devNetworkHideUrl || '';
+            devHideUrl.addEventListener('change', () => {
+                config.devNetworkHideUrl = devHideUrl.value.trim();
+                saveConfig();
+            });
+        }
+        if (devHideLoad) devHideLoad.addEventListener('click', async () => {
+            const url = (devHideUrl.value || '').trim();
+            if (!url.toLowerCase().endsWith('.txt')) {
+                alert('网络净化规则 URL 必须以 .txt 结尾');
+                return;
+            }
+            config.devNetworkHideUrl = url;
+            saveConfig();
+            if (config.devUseNetworkHide) {
+                const loaded = await loadNetworkHideRules(url);
+                if (!loaded) {
+                    config.devUseNetworkHide = false;
+                    networkHideRules = [];
+                    applyNetworkHideRules([]);
+                    saveConfig();
+                    syncDeveloperUI();
+                }
+            } else {
+                alert('URL 已保存。开启「使用网络净化规则」后加载。');
+            }
+        });
+
+        if (devBlurToggle) devBlurToggle.addEventListener('change', () => {
+            config.devBlurCovers = devBlurToggle.checked;
+            saveConfig();
+            applyDevCoverBlur();
+        });
+        syncDeveloperUI();
+
         // 翻译状态总览：图例与失败项一键重试。
         const msLegendBtn = panel.querySelector('#javdb-ms-legend-btn');
         const msLegend = panel.querySelector('#javdb-ms-st-legend');
@@ -1517,6 +1703,10 @@
         };    
   
         panel.querySelector('#javdb-save-btn').onclick = () => {
+            const devDictUrl = panel.querySelector('#javdb-dev-net-dict-url');
+            const devHideUrl = panel.querySelector('#javdb-dev-net-hide-url');
+            if (devDictUrl) config.devNetworkDictUrl = devDictUrl.value.trim();
+            if (devHideUrl) config.devNetworkHideUrl = devHideUrl.value.trim();
             // 读取预览视频默认画质偏好（区块渲染时该下拉框一定存在，做 null 防御）
             const vqSel = panel.querySelector('#javdb-video-quality');
             if (vqSel && vqSel.value) config.videoQuality = vqSel.value;
@@ -4187,6 +4377,286 @@
         }, 5000 * (msAutoRetryRound + 1));
     }
 
+    // 开发者模式：网络词库、网络净化规则与封面隐私模糊。
+    let networkTranslations = Object.create(null);
+    let activeTranslations = translations;
+    let networkHideStyle = null;
+    let networkHideRules = [];
+
+    function rebuildActiveTranslations() {
+        // 启用网络词库时按 linshi3 的实际行为替换内置词库，而不是叠加。
+        activeTranslations = (config.developerModeEnabled && config.devUseNetworkDict &&
+            Object.keys(networkTranslations).length) ? networkTranslations : translations;
+    }
+
+    function refreshLocalDictionaryTranslations() {
+        rebuildActiveTranslations();
+        if (document.body) translateTextNodes(document.body);
+    }
+
+    function parseNetworkDict(content) {
+        const source = String(content || '').replace(/^\uFEFF/, '').trim();
+        if (!source) throw new Error('词库内容为空');
+        if (source.startsWith('{')) {
+            try {
+                const parsed = JSON.parse(source);
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                    throw new Error('JSON 词库必须是对象');
+                }
+                const result = {};
+                Object.keys(parsed).forEach(key => {
+                    if (typeof parsed[key] === 'string') result[key] = parsed[key];
+                });
+                if (Object.keys(result).length) return result;
+            } catch (_) {}
+        }
+        const result = {};
+        const lines = source.replace(/^\s*\{\s*/, '').replace(/\s*\}\s*$/, '').split(/\r?\n/);
+        const invalidLines = [];
+        lines.forEach((rawLine, index) => {
+            const line = rawLine.trim();
+            if (!line || line.startsWith('#') || line.startsWith('//') || line === '{' || line === '}') return;
+            const property = line.match(/^("(?:\\.|[^"\\])*")\s*:\s*("(?:\\.|[^"\\])*")\s*,?\s*$/);
+            if (property) {
+                const key = JSON.parse(property[1]);
+                const value = JSON.parse(property[2]);
+                if (typeof key === 'string' && typeof value === 'string' && key.length) {
+                    result[key] = value;
+                    return;
+                }
+            }
+            const pair = line.match(/^(.+?)[=|:](.+)$/);
+            if (pair) {
+                const clean = field => {
+                    let value = field.trim().replace(/,\s*$/, '').trim();
+                    if (value.startsWith('"') && value.endsWith('"')) {
+                        try { value = JSON.parse(value); } catch (_) {}
+                    } else if (value.startsWith("'") && value.endsWith("'")) {
+                        value = value.slice(1, -1);
+                    }
+                    return value;
+                };
+                const key = clean(pair[1]);
+                const value = clean(pair[2]);
+                if (key && value) {
+                    result[key] = value;
+                    return;
+                }
+            }
+            invalidLines.push(index + 1);
+        });
+        if (!Object.keys(result).length) throw new Error('没有识别到有效词条，请检查 TXT 格式');
+        if (invalidLines.length) console.warn('[JavDB 增强助手] 网络词库无效行已跳过：', [...new Set(invalidLines)]);
+        return result;
+    }
+
+    async function loadNetworkDict(url) {
+        if (!url || !url.trim().toLowerCase().endsWith('.txt')) {
+            alert('网络词库 URL 必须以 .txt 结尾');
+            return false;
+        }
+        return new Promise(resolve => {
+            GM_xmlhttpRequest({
+                method: 'GET',
+                url: url,
+                responseType: 'arraybuffer',
+                onload: response => {
+                    try {
+                        if (response.status && (response.status < 200 || response.status >= 300)) {
+                            throw new Error('HTTP ' + response.status);
+                        }
+                        const bytes = response.response;
+                        const content = typeof TextDecoder !== 'undefined' && bytes &&
+                            (bytes instanceof ArrayBuffer || ArrayBuffer.isView(bytes))
+                            ? new TextDecoder('utf-8').decode(bytes)
+                            : (response.responseText || '');
+                        if (!config.developerModeEnabled || !config.devUseNetworkDict) {
+                            resolve(false);
+                            return;
+                        }
+                        const nextDict = parseNetworkDict(content);
+                        networkTranslations = nextDict;
+                        rebuildActiveTranslations();
+                        refreshLocalDictionaryTranslations();
+                        console.log('[JavDB 增强助手] 网络词库加载成功，条目数：', Object.keys(nextDict).length);
+                        resolve(true);
+                    } catch (error) {
+                        console.error('[JavDB 增强助手] 网络词库加载失败：', error);
+                        alert('网络词库加载失败：' + (error && error.message ? error.message : String(error)));
+                        resolve(false);
+                    }
+                },
+                onerror: () => {
+                    alert('网络词库加载失败，请检查 URL 和网络连接。');
+                    resolve(false);
+                },
+                ontimeout: () => {
+                    alert('网络词库加载超时。');
+                    resolve(false);
+                }
+            });
+        });
+    }
+
+    function parseNetworkHideRules(content) {
+        const raw = String(content || '').replace(/^\uFEFF/, '').trim();
+        if (!raw) throw new Error('净化规则文件为空');
+        let candidates = [];
+        let parsedJson = false;
+        if (raw.startsWith('[')) {
+            try {
+                const parsed = JSON.parse(raw);
+                if (!Array.isArray(parsed)) throw new Error('JSON 净化规则必须是数组');
+                candidates = parsed.map((selector, index) => ({
+                    selector: String(selector || '').trim(),
+                    line: index + 1
+                })).filter(item => item.selector);
+                parsedJson = true;
+            } catch (_) {}
+        }
+        const invalidLines = [];
+        if (!parsedJson) {
+            raw.split(/\r?\n/).forEach((rawLine, index) => {
+                const line = rawLine.trim();
+                if (!line || line.startsWith('//') || line.startsWith('!') ||
+                    line === '[' || line === ']' || line === '];') return;
+                let selector = line;
+                const quote = line[0];
+                if (quote === "'" || quote === '"') {
+                    let value = '', closingIndex = -1, escaped = false;
+                    for (let i = 1; i < line.length; i++) {
+                        const ch = line[i];
+                        if (escaped) {
+                            value += (ch === quote || ch === '\\') ? ch : '\\' + ch;
+                            escaped = false;
+                            continue;
+                        }
+                        if (ch === '\\') {
+                            escaped = true;
+                            continue;
+                        }
+                        if (ch === quote) {
+                            closingIndex = i;
+                            break;
+                        }
+                        value += ch;
+                    }
+                    if (closingIndex < 0) {
+                        invalidLines.push(index + 1);
+                        return;
+                    }
+                    let tail = line.slice(closingIndex + 1).trim();
+                    if (tail.startsWith(',')) tail = tail.slice(1).trim();
+                    if (tail && !tail.startsWith('//')) {
+                        invalidLines.push(index + 1);
+                        return;
+                    }
+                    selector = value.trim();
+                }
+                if (selector) candidates.push({ selector: selector, line: index + 1 });
+            });
+        }
+        const valid = [];
+        const invalid = invalidLines.slice();
+        candidates.forEach(item => {
+            try {
+                document.querySelector(item.selector);
+                if (!valid.includes(item.selector)) valid.push(item.selector);
+            } catch (_) {
+                invalid.push(item.line);
+            }
+        });
+        if (!valid.length) {
+            throw new Error(invalid.length
+                ? '没有有效的 CSS 选择器，请检查问题行：' + [...new Set(invalid)].join(', ')
+                : '净化规则文件中没有可用规则');
+        }
+        if (invalid.length) console.warn('[JavDB 增强助手] 网络净化规则无效行已跳过：', [...new Set(invalid)]);
+        return valid;
+    }
+
+    function applyNetworkHideRules(rules) {
+        if (networkHideStyle) {
+            networkHideStyle.remove();
+            networkHideStyle = null;
+        }
+        if (!config.developerModeEnabled || !config.devUseNetworkHide || !rules || !rules.length) return;
+        networkHideRules = rules.slice();
+        networkHideStyle = document.createElement('style');
+        networkHideStyle.id = 'javdb-network-hide-style';
+        networkHideStyle.textContent = rules.map(selector => selector + '{display:none !important;}').join('\n');
+        (document.head || document.documentElement).appendChild(networkHideStyle);
+    }
+
+    async function loadNetworkHideRules(url) {
+        if (!url || !url.trim().toLowerCase().endsWith('.txt')) {
+            alert('网络净化规则 URL 必须以 .txt 结尾');
+            return false;
+        }
+        return new Promise(resolve => {
+            GM_xmlhttpRequest({
+                method: 'GET',
+                url: url,
+                responseType: 'arraybuffer',
+                onload: response => {
+                    try {
+                        if (response.status && (response.status < 200 || response.status >= 300)) {
+                            throw new Error('HTTP ' + response.status);
+                        }
+                        const bytes = response.response;
+                        const content = typeof TextDecoder !== 'undefined' && bytes &&
+                            (bytes instanceof ArrayBuffer || ArrayBuffer.isView(bytes))
+                            ? new TextDecoder('utf-8').decode(bytes)
+                            : (response.responseText || '');
+                        if (!config.developerModeEnabled || !config.devUseNetworkHide) {
+                            resolve(false);
+                            return;
+                        }
+                        const rules = parseNetworkHideRules(content);
+                        applyNetworkHideRules(rules);
+                        console.log('[JavDB 增强助手] 网络净化规则加载成功，选择器数量：', rules.length);
+                        resolve(true);
+                    } catch (error) {
+                        console.error('[JavDB 增强助手] 网络净化规则加载失败：', error);
+                        alert('网络净化规则加载失败：' + (error && error.message ? error.message : String(error)));
+                        resolve(false);
+                    }
+                },
+                onerror: () => {
+                    alert('网络净化规则加载失败，请检查 URL 和网络连接。');
+                    resolve(false);
+                },
+                ontimeout: () => {
+                    alert('网络净化规则加载超时。');
+                    resolve(false);
+                }
+            });
+        });
+    }
+
+    function applyDevCoverBlur() {
+        let style = document.getElementById('javdb-dev-cover-blur-style');
+        const enabled = !!(config.developerModeEnabled && config.devBlurCovers);
+        if (!enabled) {
+            if (style) style.remove();
+            return;
+        }
+        if (!style) {
+            style = document.createElement('style');
+            style.id = 'javdb-dev-cover-blur-style';
+            (document.head || document.documentElement).appendChild(style);
+        }
+        style.textContent =
+            '.movie-list .item .cover img,.movie-list .box .cover img,.tile-item .thumb img,' +
+            '.article-item .thumb img,#recommend-container .item > a img{' +
+                'filter:blur(14px)!important;transition:filter .25s ease;' +
+            '}' +
+            '.movie-list .item .cover img:hover,.movie-list .box .cover img:hover,.tile-item .thumb img:hover,' +
+            '.article-item .thumb img:hover,#recommend-container .item > a:hover img{' +
+                'filter:blur(0)!important;' +
+            '}';
+    }
+
     // 使用逐字符扫描和最长匹配算法替换字符串中的内容
     function replaceWithMapping(text, mapping) {
         if (!text) return "";
@@ -4196,10 +4666,11 @@
             let longestMatch = "";
             let replacement = "";
             // 遍历所有映射键，找到当前位置最长的匹配
-            for (const key in mapping) {
+            const sourceMap = mapping === translations ? activeTranslations : mapping;
+            for (const key in sourceMap) {
                 if (text.startsWith(key, i) && key.length > longestMatch.length) {
                     longestMatch = key;
-                    replacement = mapping[key];
+                    replacement = sourceMap[key];
                 }
             }
             if (longestMatch) {
@@ -4221,7 +4692,17 @@
             return;
         }
         if (node.nodeType === Node.TEXT_NODE) {
-            node.nodeValue = replaceWithMapping(node.nodeValue, translations);
+            const current = node.nodeValue || '';
+            if (node.__javdbTranslationOutput !== current) {
+                node.__javdbTranslationOriginal = current;
+            }
+            if (node.__javdbTranslationOriginal === undefined) {
+                node.__javdbTranslationOriginal = current;
+            }
+            const original = node.__javdbTranslationOriginal;
+            const translated = replaceWithMapping(original, activeTranslations);
+            if (translated !== current) node.nodeValue = translated;
+            node.__javdbTranslationOutput = translated;
         } else {
             for (let child of node.childNodes) {
                 translateTextNodes(child);
@@ -5816,7 +6297,12 @@
         const uncachedIndices = [];
 
         texts.forEach((text, i) => {
-            if (cache[text]) {
+            const localResult = (config.developerModeEnabled && config.devUseNetworkDict)
+                ? replaceWithMapping(text, activeTranslations)
+                : text;
+            if (localResult !== text) {
+                results[i] = localResult;
+            } else if (cache[text]) {
                 results[i] = cache[text];
             } else {
                 uncachedTexts.push(text);
@@ -6567,11 +7053,35 @@
     // 初始化：执行翻译、自动点击及监听
     function init() {
         loadConfig();
+        rebuildActiveTranslations();
         detectLatestDomain();       // 从顶部域名栏获取最新域名（供链接重写与设置面板展示）
         loadWatched();              // 读取已下载记录
         setupWatchedSync();         // 注册跨标签页同步
         injectStyles();
         ensureMsStatusStyles();
+        applyDevCoverBlur();
+        if (config.developerModeEnabled) {
+            if (config.devUseNetworkDict && config.devNetworkDictUrl) {
+                loadNetworkDict(config.devNetworkDictUrl).then(loaded => {
+                    if (!loaded) {
+                        config.devUseNetworkDict = false;
+                        networkTranslations = Object.create(null);
+                        rebuildActiveTranslations();
+                        saveConfig();
+                    }
+                });
+            }
+            if (config.devUseNetworkHide && config.devNetworkHideUrl) {
+                loadNetworkHideRules(config.devNetworkHideUrl).then(loaded => {
+                    if (!loaded) {
+                        config.devUseNetworkHide = false;
+                        networkHideRules = [];
+                        applyNetworkHideRules([]);
+                        saveConfig();
+                    }
+                });
+            }
+        }
         setupAutoReloadOn503();     // 503错误页自动重载
         
         // 尽早执行链接重写（在DOMContentLoaded之前）
