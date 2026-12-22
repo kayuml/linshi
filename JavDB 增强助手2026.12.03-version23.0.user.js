@@ -1928,13 +1928,13 @@
                         <div class="jip-row"><div class="jip-row-main"><div class="jip-label">页面简中汉化</div><div class="jip-desc">即时开启或关闭简体中文映射与 Google 翻译。</div></div><label class="jip-switch"><input id="jip-translation" type="checkbox"><i></i></label></div>
                         <div class="jip-row"><div class="jip-row-main"><div class="jip-label">净化页面</div><div class="jip-desc" id="jip-purify-desc">统一控制隐藏与推广清理功能。</div></div><button id="jip-purify-details" class="jip-small-btn" type="button">详细设置 ›</button><label class="jip-switch"><input id="jip-purify" type="checkbox"><i></i></label></div>
                         <div class="jip-row"><div class="jip-row-main"><div class="jip-label">显示翻译状态标记</div><div class="jip-desc">显示排队、翻译中、失败及引擎拒译标记。</div></div><label class="jip-switch"><input id="jip-status-marks" type="checkbox"><i></i></label></div>
-                        <div class="jip-row"><div class="jip-row-main"><div class="jip-label">开发者模式</div><div class="jip-desc" id="jip-dev-desc">高级网络词库、网络净化规则与封面隐私保护。</div></div><label class="jip-switch"><input id="jip-dev-mode" type="checkbox"><i></i></label></div>
+                        <div class="jip-row"><div class="jip-row-main"><div class="jip-label">开发者模式</div><div class="jip-desc" id="jip-dev-desc">高级词库、远程净化规则与封面隐私保护。</div></div><label class="jip-switch"><input id="jip-dev-mode" type="checkbox"><i></i></label></div>
                         <div class="jip-dev-options" id="jip-dev-options">
-                            <div class="jip-row"><div class="jip-row-main"><div class="jip-label">使用网络词库</div><div class="jip-desc">启用后使用 TXT/JSON 网络词库。</div></div><label class="jip-switch"><input id="jip-dev-net-dict" type="checkbox"><i></i></label></div>
+                            <div class="jip-row"><div class="jip-row-main"><div class="jip-label">使用网络词库</div><div class="jip-desc">启用后使用 TXT/JSON 词库替代内置本地映射。</div></div><label class="jip-switch"><input id="jip-dev-net-dict" type="checkbox"><i></i></label></div>
                             <div class="jip-url-row"><input id="jip-dev-net-dict-url" type="text" placeholder="请输入网络词库 TXT/JSON URL"><button id="jip-dev-net-dict-load" type="button">加载网络词库</button></div>
                             <div class="jip-row"><div class="jip-row-main"><div class="jip-label">使用网络净化规则</div><div class="jip-desc">从 TXT/JSON 载入 CSS 选择器并隐藏匹配元素。</div></div><label class="jip-switch"><input id="jip-dev-net-hide" type="checkbox"><i></i></label></div>
                             <div class="jip-url-row"><input id="jip-dev-net-hide-url" type="text" placeholder="请输入网络净化规则 TXT/JSON URL"><button id="jip-dev-net-hide-load" type="button">加载网络净化规则</button></div>
-                            <div class="jip-row"><div class="jip-row-main"><div class="jip-label">封面模糊处理</div><div class="jip-desc">模糊图片，鼠标悬停时恢复清晰。</div></div><label class="jip-switch"><input id="jip-dev-blur" type="checkbox"><i></i></label></div>
+                            <div class="jip-row"><div class="jip-row-main"><div class="jip-label">封面模糊处理</div><div class="jip-desc">模糊影片封面，鼠标悬停时恢复清晰。</div></div><label class="jip-switch"><input id="jip-dev-blur" type="checkbox"><i></i></label></div>
                         </div>
                         <div id="javdb-ms-st-box" class="javdb-ms-st-box">
                             <div class="javdb-ms-st-head"><span class="javdb-ms-st-title">Google 翻译状态总览</span><button id="javdb-ms-legend-btn" class="javdb-ms-st-btn" type="button">图例</button></div>
@@ -1966,18 +1966,18 @@
 
         // 二级面板沿用原设置里的名称和完整介绍。
         const options = [
-            ['hideBanner','自动关闭应用推广横幅','自动点击底部 APP 下载推广横幅的关闭按钮。'],
-            ['hideVipItems','隐藏会员专属控件','隐藏“更多短评需 VIP 或 App 查看”提示、原生相关清单、可播放、中字可播放、LTX 破解磁链/可播放等 VIP 控件。'],
-            ['hideFooter','隐藏页脚导航栏','隐藏底部导航栏。'],
-            ['hideFloatButtons','隐藏悬浮按钮','隐藏右下角磁链下载、TOP 按钮。'],
-            ['hidePaymentLog','隐藏支付记录','隐藏支付记录链接。'],
-            ['hideVipLink','隐藏成为 VIP','隐藏“成为 VIP”链接。'],
-            ['hideFeedback','隐藏反馈入口','隐藏顶部反馈链接。'],
-            ['hideTheporndude','隐藏 ThePornDude','隐藏 ThePornDude 链接。'],
-            ['hideAISexyGirlfriend','隐藏 AI 情色女友入口','隐藏 AI 情色女友入口。'],
-            ['hideTopNavExtras','隐藏顶部外部功能区','隐藏顶部域名/公告栏，以及磁链页顶部的官方 App、加入 TG 频道推广按钮。'],
-            ['hideSearchKeywords','隐藏热搜关键词列表','隐藏搜索栏下方的热搜关键词（LUXU、VR、无码流出等）区域。'],
-            ['hideMagnetSubmit','隐藏提交磁链控件','隐藏磁链页面的“提交磁链”按钮和顶部导航栏的“提交的磁链”链接。']
+            ['hideBanner','自动关闭应用推广横幅','自动点击底部APP下载推广横幅的关闭按钮'],
+            ['hideVipItems','隐藏会员专属控件','隐藏‘更多短评需VIP或App查看’提示、原生相关清单、可播放、中字可播放、LTX破解磁链/可播放等VIP控件'],
+            ['hideFooter','隐藏页脚导航栏','隐藏底部导航栏'],
+            ['hideFloatButtons','隐藏悬浮按钮','隐藏右下角磁链下载、TOP按钮'],
+            ['hidePaymentLog','隐藏支付记录','隐藏支付记录链接'],
+            ['hideVipLink','隐藏成为VIP','隐藏"成为VIP"链接'],
+            ['hideFeedback','隐藏反馈入口','隐藏顶部反馈链接'],
+            ['hideTheporndude','隐藏ThePornDude','隐藏ThePornDude链接'],
+            ['hideAISexyGirlfriend','隐藏AI色色女友💋','隐藏AI色色女友💋链接'],
+            ['hideTopNavExtras','隐藏顶部外部功能区','隐藏顶部的域名/公告栏和磁链页顶部的官方App/加入TG频道推广按钮'],
+            ['hideSearchKeywords','隐藏热搜关键词列表','隐藏搜索栏下方的热搜关键词（LUXU、VR、无码流出等）区域'],
+            ['hideMagnetSubmit','隐藏提交磁链控件','隐藏磁链页面的"提交磁链"按钮和顶部导航栏的"提交的磁链"链接']
         ];
         const optionHost = panel.querySelector('#jip-purify-options');
         options.forEach(item => {
