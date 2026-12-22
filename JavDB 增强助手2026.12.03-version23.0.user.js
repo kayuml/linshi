@@ -6524,6 +6524,9 @@
                 if (node.parentElement && node.parentElement.tagName === 'STRONG') {
                     return NodeFilter.FILTER_REJECT;
                 }
+                if (node.parentElement && node.parentElement.closest('.ms-translated-text')) {
+                    return NodeFilter.FILTER_REJECT;
+                }
                 // 🚀 核心修复：排除 tile-item 中的番号 div，防止番号被送去翻译
                 if (node.parentElement && node.parentElement.classList.contains('video-number')) {
                     return NodeFilter.FILTER_REJECT;
@@ -6725,10 +6728,8 @@
         const span = wrapper.querySelector('.ms-info-wrapper > div:last-child span');
         if (theme === 'dark') {
             wrapper.style.background = 'rgba(255,255,255,0.03)';
-            if (span) span.style.color = '#aaa';
         } else {
             wrapper.style.background = 'rgba(0,0,0,0.02)';
-            if (span) span.style.color = '#666';
         }
     }
 
@@ -6932,14 +6933,14 @@
                         item.removeAttribute('data-javdb-ms-done');
                         setMsTranslationStatus(item, 'failed',
                             Date.now() - lastMsBlockedAt < 30000 ? 'Google 风控拦截/请求未完成' : '批量翻译请求失败');
-                    } else if (outcome.success) {
-                        item.dataset.msTranslated = 'true';
-                        item.setAttribute('data-javdb-ms-done', 'true');
-                        setMsTranslationStatus(item, null);
                     } else if (outcome.same) {
                         item.dataset.msTranslated = 'true';
                         item.removeAttribute('data-javdb-ms-done');
                         setMsTranslationStatus(item, 'same', '引擎返回原文，保留原文');
+                    } else if (outcome.success) {
+                        item.dataset.msTranslated = 'true';
+                        item.setAttribute('data-javdb-ms-done', 'true');
+                        setMsTranslationStatus(item, null);
                     } else {
                         item.dataset.msTranslated = 'true';
                         setMsTranslationStatus(item, null);
