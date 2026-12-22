@@ -1954,6 +1954,7 @@
         if (isPurifyFeatureEnabled('hideMagnetSubmit')) {
             styles.push([
                 'div.submit-magnet { display: none !important; }',
+                'button[data-target="modal-submit-magnet"] { display: none !important; }',
                 'a.navbar-item[href="/users/magnet_submissions"] { display: none !important; }'
             ].join('\n'));
         }
@@ -1977,6 +1978,10 @@
         setPurifyElementsHidden(
             'div.search-recent-keywords',
             isPurifyFeatureEnabled('hideSearchKeywords')
+        );
+        setPurifyElementsHidden(
+            'button[data-target="modal-submit-magnet"]',
+            isPurifyFeatureEnabled('hideMagnetSubmit')
         );
         setPurifyElementsHidden(
             'a[href="/plans"]',
@@ -5810,13 +5815,18 @@
             '.preview-images a.tile-item > img',
             '.preview-images .tile-item img',
             '.fancybox__slide.has-image img.fancybox-image',
+            // 新版资讯详情正文图片/GIF，以及 message-body 中直接嵌套在 tile-item 下的推荐封面。
+            '.article-detail-content.content img',
+            '.message-body .tile-images .tile-item img',
             // 列表封面快捷播放视频，以及详情页 / Fancybox 中实际播放的视频。
             '.movie-list .item .cover video',
             '.movie-list .box .cover video',
             '.column-video-cover video',
             '.preview-images .preview-video-container video',
             '.jhs-cover-video-wrap video',
-            '.fancybox__slide video'
+            '.fancybox__slide video',
+            '.article-detail-content.content video',
+            '.message-body .tile-images .tile-item video'
         ].join(',');
 
         const hoverTargets = [
@@ -5831,12 +5841,16 @@
             '.preview-images a.tile-item > img:hover',
             '.preview-images .tile-item img:hover',
             '.fancybox__slide.has-image img.fancybox-image:hover',
+            '.article-detail-content.content img:hover',
+            '.message-body .tile-images .tile-item img:hover',
             '.movie-list .item .cover video:hover',
             '.movie-list .box .cover video:hover',
             '.column-video-cover video:hover',
             '.preview-images .preview-video-container video:hover',
             '.jhs-cover-video-wrap video:hover',
-            '.fancybox__slide video:hover'
+            '.fancybox__slide video:hover',
+            '.article-detail-content.content video:hover',
+            '.message-body .tile-images .tile-item video:hover'
         ].join(',');
 
         // clip-path 在滤镜绘制之后裁切媒体元素的输出区域，防止大半径模糊向图片/视频边缘外扩。
