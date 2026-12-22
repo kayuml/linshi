@@ -3678,130 +3678,184 @@
 
 
     async function getJavStoreScreenShot(carNum) {
-        const q = carNum.toLowerCase().replace('fc2-', '');
-        const searchUrl = `https://javstore.net/search?q=${encodeURIComponent(q)}`;
-        const html = await gmHttpGet(searchUrl);
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const tempCarNum = carNum.toLowerCase().replace(/fc2-(ppv-)?/g, '').replace(/-/g, '');
-        let detailPageUrl = null;
-        // 兼容 JavStore 搜索页不同版本的卡片结构。
-        const itemList = doc.querySelectorAll('main .grid a, main article a[href], main a[href*=".html"]');
-        for (const a of itemList) {
-            const href = a.getAttribute('href') || '';
-            if (href.toLowerCase().replace(/fc2-(ppv-)?/g, '').replace(/-/g, '').includes(tempCarNum)) {
-                detailPageUrl = new URL(href, 'https://javstore.net').href;
-                break;
-            }
-        }
-        if (!detailPageUrl) throw new Error('JavStore 查询番号失败: ' + carNum);
+        const normalizeCode = value => {
+            let code = String(value || '').normalize('NFKC').toUpperCase()
+                .replace(/[‐‑‒–—―﹘﹣－]/g, '-').trim();
+            const fc2 = code.match(/^FC2[\s_-]*(?:PPV[\s_-]*)?(\d+)$/);
+            if (fc2) return 'FC2-' + fc2[1];
+            return code.replace(/[\s_-]+/g, '');
+        };
+        const expectedCode = normalizeCode(carNum);
+        if (!expectedCode) throw new Error('JavStore 番号无效: ' + carNum);
 
-        const detailHtml = await gmHttpGet(detailPageUrl);
-        const detailDoc = new DOMParser().parseFromString(detailHtml, 'text/html');
-        const normalizeImageUrl = raw => {
-            const normalized = normalizeJavStoreImageUrl(raw, detailPageUrl);
-            if (!normalized) return '';
+        const extractCodes = value => {
+            const normalized = String(value || '').normalize('NFKC')
+                .replace(/[‐‑‒–—―﹘﹣－]/g, '-').toUpperCase();
+            const pattern = /(?<![A-Z0-9])(?:FC2[\s_-]*(?:PPV[\s_-]*)?\d+|(?:[A-Z]{2,10}|\d{1,3}[A-Z]{2,8})[\s_-]*\d{2,}|\d{6}[\s_-]+\d{2,})(?![A-Z0-9])/g;
+            return [...normalized.matchAll(pattern)]
+                .map(match => normalizeCode(match[0]))
+                .filter(code => !/^(?:[HX]26[45]|HEVC\d+|CD\d+|DISC\d+|PART\d+)$/.test(code));
+        };
+        const getSafeUrl = (raw, baseUrl, javStoreOnly = false) => {
+            if (!raw || /^[?#]/.test(String(raw).trim())) return null;
             try {
-                const url = new URL(normalized);
-                // JavStore 的缩略图原图地址通常只需移除文件扩展名前的 .th。
-                url.pathname = url.pathname.replace(/\.th(?=\.[a-z0-9]+$)/i, '');
-                return url.href;
+                const url = new URL(String(raw).trim(), baseUrl);
+                if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) return null;
+                const host = url.hostname.toLowerCase();
+                if (javStoreOnly && !(host === 'javstore.net' || host.endsWith('.javstore.net'))) return null;
+                if (url.protocol === 'http:' && (host === 'javstore.net' || host.endsWith('.javstore.net'))) {
+                    url.protocol = 'https:';
+                }
+                return url;
             } catch (e) {
-                return '';
+                return null;
             }
         };
-        const candidates = [];
-        const imageHostPages = [];
-        const addCandidate = (raw, source, hint = '') => {
-            const url = normalizeImageUrl(raw);
-            if (!url) return;
-            const path = new URL(url).pathname;
-            if (!/\.(?:jpe?g|png|webp|gif|avif)$/i.test(path)) return;
-            const normalized = (url + ' ' + hint).toLowerCase().replace(/[^a-z0-9]/g, '');
-            const hasCode = !!tempCarNum && normalized.includes(tempCarNum);
-            const isSmall = /(?:_s|-s|\.th)\.(?:jpe?g|png|webp)$/i.test(raw);
-            const score = (hasCode ? 100 : 0) + (source === 'click-here' ? 80 : 0) +
-                (source === 'anchor-image' ? 40 : 0) + (isSmall ? 20 : 0) +
-                (source === 'article-image' ? 10 : 0);
-            candidates.push({ url, score });
+        const hasOnlyExpectedCode = values => {
+            const codes = values.flatMap(value => extractCodes(value));
+            return codes.includes(expectedCode) && codes.every(code => code === expectedCode);
         };
+        const queryCode = (() => {
+            const fc2 = String(carNum).match(/^FC2[\s_-]*(?:PPV[\s_-]*)?(\d+)$/i);
+            return fc2 ? 'FC2-PPV-' + fc2[1] : String(carNum).trim();
+        })();
+        const searchUrl = 'https://javstore.net/search?q=' + encodeURIComponent(queryCode);
+        const searchHtml = await gmHttpGet(searchUrl);
+        if (typeof searchHtml !== 'string') throw new Error('JavStore 搜索响应不是 HTML');
+        const searchDoc = new DOMParser().parseFromString(searchHtml, 'text/html');
 
-        // 1. 显式原图链接优先。CLICK HERE 若指向 Imagetwist，先记录托管页，稍后解析真实图片。
-        for (const a of detailDoc.querySelectorAll('a[href]')) {
-            const label = (a.textContent || '').trim();
-            const href = a.getAttribute('href') || '';
-            if (/^click\s*here!?$/i.test(label) || /click\s*here/i.test(a.getAttribute('title') || '')) {
-                try {
-                    const target = new URL(href, detailPageUrl);
-                    if (/(?:^|\.)imagetwist\.com$/i.test(target.hostname)) imageHostPages.push(target.href);
-                    else addCandidate(href, 'click-here', label + ' ' + (a.getAttribute('title') || ''));
-                } catch (e) {}
-            } else if (a.querySelector('img') && /\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)/i.test(href)) {
-                addCandidate(href, 'anchor-image', label + ' ' + (a.getAttribute('title') || ''));
-            }
+        const detailCandidates = [];
+        const seenDetails = new Set();
+        for (const anchor of searchDoc.querySelectorAll('a[href]')) {
+            if (anchor.closest('aside, nav, header, footer')) continue;
+            const detailUrl = getSafeUrl(anchor.getAttribute('href'), searchUrl, true);
+            if (!detailUrl) continue;
+            const path = decodeURIComponent(detailUrl.pathname);
+            const isKnownCard = anchor.matches('main .grid a');
+            if (!/-pn\.html$/i.test(detailUrl.pathname) && !isKnownCard) continue;
+
+            // 对齐 JHS：番号必须来自详情链接路径、卡片标题/文本或卡片图片线索；
+            // 若卡片同时出现其他番号，则拒绝，不能再按 URL 子串取第一个结果。
+            const title = anchor.querySelector('h3')?.textContent || anchor.textContent || '';
+            const imageHints = [...anchor.querySelectorAll('img')].flatMap(img => [
+                img.getAttribute('src') || img.getAttribute('data-src') || '',
+                img.getAttribute('alt') || '',
+                img.getAttribute('title') || ''
+            ]);
+            const hints = [path, title, anchor.getAttribute('title') || '', ...imageHints];
+            if (!hasOnlyExpectedCode(hints)) continue;
+
+            const canonicalUrl = detailUrl.origin + detailUrl.pathname;
+            if (seenDetails.has(canonicalUrl)) continue;
+            seenDetails.add(canonicalUrl);
+            detailCandidates.push({
+                url: detailUrl.href,
+                score: (normalizeCode(path).includes(expectedCode) ? 4 : 0) +
+                    (normalizeCode(title).includes(expectedCode) ? 2 : 0)
+            });
         }
 
-        // 2. 兼容普通 src、延迟加载属性以及 srcset；JHS 同样会检查文章/main 内的图片。
-        const imageRoot = detailDoc.querySelector('main article') ||
-            detailDoc.querySelector('main') || detailDoc;
-        for (const img of imageRoot.querySelectorAll('img')) {
-            const hint = [img.getAttribute('alt'), img.getAttribute('title')].filter(Boolean).join(' ');
-            for (const attr of ['src', 'data-src', 'data-original', 'data-lazy-src', 'data-original-src']) {
-                addCandidate(img.getAttribute(attr), 'article-image', hint);
-            }
-            const srcset = img.getAttribute('srcset') || img.getAttribute('data-srcset') || '';
-            if (srcset) {
-                const entries = srcset.split(',').map(part => part.trim()).filter(Boolean);
-                const best = entries.map(entry => {
-                    const pieces = entry.split(/\s+/);
-                    const descriptor = pieces[1] || '';
-                    const amount = parseFloat(descriptor) || 0;
-                    return { url: pieces[0], amount };
-                }).sort((a, b) => b.amount - a.amount)[0];
-                if (best) addCandidate(best.url, 'article-image', hint);
-            }
-        }
+        detailCandidates.sort((a, b) => b.score - a.score);
+        console.info('[JavDB增强助手] JavStore 搜索候选:', carNum, detailCandidates.length);
+        if (!detailCandidates.length) throw new Error('JavStore 搜索结果未找到番号完全匹配的详情页: ' + carNum);
 
-        // Imagetwist 托管页中的真实图片位于 img.pic[src]，并以 12 位 ID 对应原链接。
-        for (const pageUrl of imageHostPages) {
+        for (const candidate of detailCandidates.slice(0, 5)) {
             try {
-                const page = new URL(pageUrl);
-                const expectedId = page.pathname.match(/^\/([a-z0-9]{12})\/[^/]+\.(?:jpe?g|png|webp)$/i)?.[1];
-                if (!expectedId) continue;
-                const hostHtml = await gmHttpGet(pageUrl);
-                if (typeof hostHtml !== 'string') continue;
-                const hostDoc = new DOMParser().parseFromString(hostHtml, 'text/html');
-                for (const img of hostDoc.querySelectorAll('img.pic[src]')) {
-                    const raw = img.getAttribute('src') || '';
+                const detailHtml = await gmHttpGet(candidate.url);
+                if (typeof detailHtml !== 'string') continue;
+                const detailDoc = new DOMParser().parseFromString(detailHtml, 'text/html');
+                const articles = [...detailDoc.querySelectorAll('main article')];
+                const articleRoot = articles.find(article => article.querySelector('h1')) || articles[0] || detailDoc;
+                const heading = [...articleRoot.querySelectorAll('h1')].map(node => node.textContent || '').join(' ');
+                const headingCodes = extractCodes(heading);
+                if (headingCodes.some(code => code !== expectedCode)) {
+                    console.warn('[JavDB增强助手] JavStore 详情页番号冲突，跳过:', candidate.url, headingCodes);
+                    continue;
+                }
+
+                const articleAnchors = [...articleRoot.querySelectorAll('a[href]')]
+                    .filter(anchor => !anchor.closest('aside, nav, header, footer'));
+
+                // 第一优先级：与 JHS 一致，只接受独立的 CLICK HERE / CLICK HERE! 链接。
+                let directCandidate = null;
+                let imageHostPage = null;
+                for (const anchor of articleAnchors) {
+                    const label = (anchor.textContent || '').trim();
+                    if (!/^CLICK HERE!?$/i.test(label)) continue;
+                    const target = getSafeUrl(anchor.getAttribute('href'), candidate.url);
+                    if (!target) continue;
+                    const hrefCodes = extractCodes(decodeURIComponent(target.pathname) + ' ' +
+                        (anchor.getAttribute('title') || ''));
+                    if (hrefCodes.some(code => code !== expectedCode)) continue;
+
+                    if (/(?:^|\.)imagetwist\.com$/i.test(target.hostname)) {
+                        imageHostPage = target.href;
+                        break;
+                    }
+                    // JavStore 原生文件可能是带 .th 的缩略图地址；只在此处按 JHS 规则去掉 .th。
+                    target.pathname = target.pathname.replace(/\.th(?=\.[a-z0-9]+(?:[?#]|$))/i, '');
+                    directCandidate = target.href;
+                    break;
+                }
+
+                if (imageHostPage) {
                     try {
-                        const imageUrl = new URL(raw, pageUrl);
-                        const imageId = imageUrl.pathname.match(/^\/i\/\d+\/([a-z0-9]+)\.(?:jpe?g|png|webp)(?:\/[^/]+)?$/i)?.[1];
-                        if (imageUrl.protocol === 'https:' &&
-                            /^img\d+\.imagetwist\.com$/i.test(imageUrl.hostname) &&
-                            imageId === expectedId) {
-                            addCandidate(imageUrl.href, 'click-here', 'imagetwist');
+                        const hostPage = new URL(imageHostPage);
+                        const expectedId = hostPage.pathname.match(/^\/([a-z0-9]{12})\/[^/]+\.(?:jpe?g|png|webp)$/i)?.[1];
+                        if (expectedId) {
+                            const hostHtml = await gmHttpGet(imageHostPage);
+                            if (typeof hostHtml === 'string') {
+                                const hostDoc = new DOMParser().parseFromString(hostHtml, 'text/html');
+                                for (const img of hostDoc.querySelectorAll('img.pic[src]')) {
+                                    const imageUrl = getSafeUrl(img.getAttribute('src'), imageHostPage);
+                                    if (!imageUrl || !/^img\d+\.imagetwist\.com$/i.test(imageUrl.hostname)) continue;
+                                    const imageId = imageUrl.pathname.match(/^\/i\/\d+\/([a-z0-9]+)\.(?:jpe?g|png|webp)(?:\/[^/]+)?$/i)?.[1];
+                                    if (imageId !== expectedId) continue;
+                                    if (await probeJavStoreImage(imageUrl.href)) return imageUrl.href;
+                                }
+                            }
                         }
-                    } catch (e) {}
+                    } catch (e) {
+                        console.warn('[JavDB增强助手] JavStore Imagetwist 页面解析失败:', imageHostPage, e);
+                    }
+                }
+
+                if (directCandidate && await probeJavStoreImage(directCandidate)) return directCandidate;
+
+                // 第二优先级：对齐 JHS，仅将唯一一张番号匹配的 *_s.jpg 视为页面图片候选。
+                // 不再扫描页面全部 img，也不再把 /images/<hash>.jpg 误判成长缩略图。
+                const screenshotCandidates = new Map();
+                for (const img of articleRoot.querySelectorAll('img[src]')) {
+                    if (img.closest('aside, nav, header, footer')) continue;
+                    const imageUrl = getSafeUrl(img.getAttribute('src'), candidate.url, true);
+                    if (!imageUrl || !/_s\.jpg$/i.test(imageUrl.pathname)) continue;
+
+                    const parentAnchor = img.closest('a[href]');
+                    const identityHints = [
+                        decodeURIComponent(imageUrl.pathname),
+                        img.getAttribute('alt') || '',
+                        img.getAttribute('title') || '',
+                        parentAnchor?.getAttribute('title') || '',
+                        parentAnchor?.getAttribute('href') || ''
+                    ];
+                    if (!hasOnlyExpectedCode(identityHints)) continue;
+                    screenshotCandidates.set(imageUrl.href, imageUrl.href);
+                }
+
+                if (screenshotCandidates.size === 1) {
+                    const imageUrl = [...screenshotCandidates.values()][0];
+                    if (await probeJavStoreImage(imageUrl)) return imageUrl;
+                } else if (screenshotCandidates.size > 1) {
+                    console.warn('[JavDB增强助手] JavStore 详情页存在多个无法唯一确认的截图，跳过:', candidate.url, screenshotCandidates.size);
+                } else {
+                    console.warn('[JavDB增强助手] JavStore 详情页没有番号匹配的 CLICK HERE 或 *_s.jpg 图片:', candidate.url);
                 }
             } catch (e) {
-                console.warn('[JavDB增强助手] Imagetwist 图片解析失败:', pageUrl, e);
+                console.warn('[JavDB增强助手] JavStore 候选详情页解析失败:', candidate.url, e);
             }
         }
 
-        if (!candidates.length) throw new Error('JavStore 解析预览图失败: ' + carNum);
-        // 同一地址去重后按番号线索、显式原图链接及缩略图特征排序。
-        const unique = new Map();
-        for (const item of candidates) {
-            const previous = unique.get(item.url);
-            if (!previous || item.score > previous.score) unique.set(item.url, item);
-        }
-        // 按优先级逐张探活。旧版 img.javstore.net/images/<hash>.jpg 可能已经 404，
-        // 此时跳过该候选并继续检查详情页中的其他图片链接。
-        const rankedCandidates = [...unique.values()].sort((a, b) => b.score - a.score);
-        for (const candidate of rankedCandidates) {
-            if (await probeJavStoreImage(candidate.url)) return candidate.url;
-            console.warn('[JavDB增强助手] JavStore 图片候选不可用，跳过:', candidate.url);
-        }
-        throw new Error('JavStore 图片候选均已失效或无法加载: ' + carNum);
+        throw new Error('JavStore 候选详情页均未找到可用且番号匹配的长缩略图: ' + carNum);
     }
 
     // ---------- 长缩略图备用来源：ProjectJav / JavFree（按 JHS 7.0.3 的页面结构） ----------
