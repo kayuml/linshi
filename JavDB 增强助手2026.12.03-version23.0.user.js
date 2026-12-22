@@ -5754,31 +5754,65 @@
             hoverTargets + '{filter:blur(0)!important;}';
     }
 
-    // 使用逐字符扫描和最长匹配算法替换字符串中的内容
+    // 词库前缀树缓存：避免每个字符都遍历全部词条；词库对象更换时自动重建。
+    const localTranslationTrieCache = new WeakMap();
+
+    function getLocalTranslationTrie(mapping) {
+        const sourceMap = mapping || translations;
+        let trie = localTranslationTrieCache.get(sourceMap);
+        if (trie) return trie;
+
+        trie = { children: new Map(), hasValue: false, value: "" };
+        Object.keys(sourceMap).forEach(key => {
+            if (!key) return;
+            let node = trie;
+            for (let i = 0; i < key.length; i++) {
+                const char = key[i];
+                let child = node.children.get(char);
+                if (!child) {
+                    child = { children: new Map(), hasValue: false, value: "" };
+                    node.children.set(char, child);
+                }
+                node = child;
+            }
+            node.hasValue = true;
+            node.value = sourceMap[key];
+        });
+
+        localTranslationTrieCache.set(sourceMap, trie);
+        return trie;
+    }
+
+    // 使用前缀树执行最长匹配；保持原有“同一位置优先匹配最长词条”的替换规则。
     function replaceWithMapping(text, mapping) {
         if (!text) return "";
-        let result = "";
+        const trie = getLocalTranslationTrie(mapping);
+        const result = [];
         let i = 0;
+
         while (i < text.length) {
-            let longestMatch = "";
+            let node = trie;
+            let longestEnd = -1;
             let replacement = "";
-            // 遍历所有映射键，找到当前位置最长的匹配
-            const sourceMap = mapping || translations;
-            for (const key in sourceMap) {
-                if (text.startsWith(key, i) && key.length > longestMatch.length) {
-                    longestMatch = key;
-                    replacement = sourceMap[key];
+
+            for (let j = i; j < text.length; j++) {
+                node = node.children.get(text[j]);
+                if (!node) break;
+                if (node.hasValue) {
+                    longestEnd = j + 1;
+                    replacement = node.value;
                 }
             }
-            if (longestMatch) {
-                result += replacement;
-                i += longestMatch.length;
+
+            if (longestEnd >= 0) {
+                result.push(replacement);
+                i = longestEnd;
             } else {
-                result += text[i];
+                result.push(text[i]);
                 i++;
             }
         }
-        return result;
+        return result.join("");
     }  
   
     // 遍历页面中的所有文本节点进行替换（跳过谷歌翻译保护的元素）
