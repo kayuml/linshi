@@ -2119,8 +2119,8 @@
         });
         $('#jip-dev-net-dict-load').addEventListener('click',async () => {
             const url = ($('#jip-dev-net-dict-url').value || '').trim();
-            if (!url.toLowerCase().endsWith('.txt')) {
-                alert('网络词库 URL 必须以 .txt 结尾');
+            if (!/\.(txt|json)(?:$|\?)/i.test(url)) {
+                alert('网络词库 URL 必须以 .txt 或 .json 结尾');
                 return;
             }
             config.devNetworkDictUrl = url;
@@ -2159,8 +2159,8 @@
         });
         $('#jip-dev-net-hide-load').addEventListener('click',async () => {
             const url = ($('#jip-dev-net-hide-url').value || '').trim();
-            if (!url.toLowerCase().endsWith('.txt')) {
-                alert('网络净化规则 URL 必须以 .txt 结尾');
+            if (!/\.(txt|json)(?:$|\?)/i.test(url)) {
+                alert('网络净化规则 URL 必须以 .txt 或 .json 结尾');
                 return;
             }
             config.devNetworkHideUrl = url;
@@ -4757,8 +4757,8 @@
     }
 
     async function loadNetworkDict(url) {
-        if (!url || !url.trim().toLowerCase().endsWith('.txt')) {
-            alert('网络词库 URL 必须以 .txt 结尾');
+        if (!url || !/\.(txt|json)(?:$|\?)/i.test(url.trim())) {
+            alert('网络词库 URL 必须以 .txt 或 .json 结尾');
             return false;
         }
         return new Promise(resolve => {
@@ -4895,8 +4895,8 @@
     }
 
     async function loadNetworkHideRules(url) {
-        if (!url || !url.trim().toLowerCase().endsWith('.txt')) {
-            alert('网络净化规则 URL 必须以 .txt 结尾');
+        if (!url || !/\.(txt|json)(?:$|\?)/i.test(url.trim())) {
+            alert('网络净化规则 URL 必须以 .txt 或 .json 结尾');
             return false;
         }
         return new Promise(resolve => {
