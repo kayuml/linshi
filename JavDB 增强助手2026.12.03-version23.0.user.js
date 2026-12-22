@@ -3625,6 +3625,24 @@
  // ---------- 长缩略图 ----------
     const SCREENSHOT_CACHE_KEY = 'jhs_screenShot';
 
+    // 与 JHS 7.0.3 的 JavStore URL 规范化保持一致：
+    // JavStore 主域及其子域的 HTTP 图片地址统一升级为 HTTPS，避免 HTTPS 页面混合内容拦截。
+    function normalizeJavStoreImageUrl(raw, baseUrl = '') {
+        if (!raw) return '';
+        try {
+            const url = new URL(String(raw).trim(), baseUrl || undefined);
+            if (!['http:', 'https:'].includes(url.protocol)) return '';
+            const hostname = url.hostname.toLowerCase();
+            if (url.protocol === 'http:' &&
+                (hostname === 'javstore.net' || hostname.endsWith('.javstore.net'))) {
+                url.protocol = 'https:';
+            }
+            return url.href;
+        } catch (e) {
+            return '';
+        }
+    }
+
     async function getJavStoreScreenShot(carNum) {
         const q = carNum.toLowerCase().replace('fc2-', '');
         const searchUrl = `https://javstore.net/search?q=${encodeURIComponent(q)}`;
@@ -3646,10 +3664,10 @@
         const detailHtml = await gmHttpGet(detailPageUrl);
         const detailDoc = new DOMParser().parseFromString(detailHtml, 'text/html');
         const normalizeImageUrl = raw => {
-            if (!raw) return '';
+            const normalized = normalizeJavStoreImageUrl(raw, detailPageUrl);
+            if (!normalized) return '';
             try {
-                const url = new URL(raw.trim(), detailPageUrl);
-                if (!['http:', 'https:'].includes(url.protocol)) return '';
+                const url = new URL(normalized);
                 // JavStore 的缩略图原图地址通常只需移除文件扩展名前的 .th。
                 url.pathname = url.pathname.replace(/\.th(?=\.[a-z0-9]+$)/i, '');
                 return url.href;
@@ -3749,15 +3767,26 @@
         carNum = (carNum || '').toUpperCase();
         let cacheData = {};
         try { cacheData = JSON.parse(localStorage.getItem(SCREENSHOT_CACHE_KEY) || '{}'); } catch (e) {}
-        if (cacheData[carNum]) return cacheData[carNum];
+        if (cacheData[carNum]) {
+            // 修复旧版本已缓存的 http://img.javstore.net/...，否则缓存命中会绕过新解析逻辑。
+            const cachedUrl = normalizeJavStoreImageUrl(cacheData[carNum]);
+            if (cachedUrl) {
+                if (cachedUrl !== cacheData[carNum]) {
+                    cacheData[carNum] = cachedUrl;
+                    try { localStorage.setItem(SCREENSHOT_CACHE_KEY, JSON.stringify(cacheData)); } catch (e) {}
+                }
+                return cachedUrl;
+            }
+            delete cacheData[carNum];
+        }
         // 并发去重：同一番号多个入口（📏按钮/详情页块）同时请求时只发一轮 javstore 抓取
         getScreenshot._pending = getScreenshot._pending || {};
         if (getScreenshot._pending[carNum]) return getScreenshot._pending[carNum];
         const task = (async () => {
             const imgUrl = await getJavStoreScreenShot(carNum);
             if (!imgUrl) throw new Error('未获取到缩略图地址');
-            const httpsIndex = imgUrl.indexOf('https://');
-            const finalUrl = httpsIndex !== -1 ? imgUrl.substring(httpsIndex) : imgUrl;
+            const finalUrl = normalizeJavStoreImageUrl(imgUrl);
+            if (!finalUrl) throw new Error('缩略图地址无效');
             cacheData[carNum] = finalUrl;
             localStorage.setItem(SCREENSHOT_CACHE_KEY, JSON.stringify(cacheData));
             return finalUrl;
