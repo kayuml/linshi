@@ -317,9 +317,17 @@
         constructor() {
             this.initRegisterDeviceId = "zgderkluz0";
             this.initRegisterDeviceSecret = "e1184d85e8e82e466ecc6d6932462eeae0ef6856f15288222234d107b1f812b6";
-            this.nonceKey = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-            this.userAgent = "Dart/3.14 (dart:io)";
             this.textEncoder = new TextEncoder();
+            this.appMetadata = {
+                app_channel: "official",
+                app_version: "1.9.44",
+                app_version_number: "10944",
+                platform: "android",
+                system_version: "13",
+                device_model: "Pixel 6",
+                device_name: "Pixel"
+            };
+            this.deviceUuid = this.createDeviceUuid();
             this._deviceCache = null;
             this._devicePromise = null;
         }
@@ -327,6 +335,12 @@
             let hex = "";
             for (const byte of new Uint8Array(buf)) hex += byte.toString(16).padStart(2, "0");
             return hex;
+        }
+        createDeviceUuid() {
+            if (globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
+                return globalThis.crypto.randomUUID();
+            }
+            return this.bytesToHex(crypto.getRandomValues(new Uint8Array(16)).buffer);
         }
         async digestSha256Hex(text) {
             const encoded = this.textEncoder.encode(text);
@@ -343,22 +357,11 @@
             const rawSig = await crypto.subtle.sign("HMAC", imported, payloadBytes);
             return this.bytesToHex(rawSig);
         }
-        createRandomNonce(length = 24) {
-            const rnd = crypto.getRandomValues(new Uint8Array(length));
-            let out = "";
-            for (let i = 0; i < length; i++) out += this.nonceKey[rnd[i] % this.nonceKey.length];
-            return out;
-        }
-        splitUrlAndQuery(fullUrl) {
-            const parsed = new URL(fullUrl);
-            const rawQuery = parsed.search ? parsed.search.slice(1) : "";
-            return {
-                path: parsed.pathname.startsWith("/api") ? parsed.pathname : "/api" + parsed.pathname,
-                query: rawQuery
-            };
+        createRandomNonce() {
+            return this.bytesToHex(crypto.getRandomValues(new Uint8Array(16)).buffer);
         }
         async sign({ method, path, query = "", body = "", secret, deviceId }) {
-            const ts = Math.floor(Date.now() / 1000);
+            const ts = String(Math.floor(Date.now() / 1000));
             const nonce = this.createRandomNonce();
             const bodyHash = await this.digestSha256Hex(body ?? "");
             const canonical = [
@@ -367,50 +370,47 @@
                 path,
                 query,
                 bodyHash,
-                String(ts),
+                ts,
                 nonce,
                 deviceId
             ].join("\n");
             const sign = await this.createHmacHex(secret, canonical);
             return {
-                "x-jd-device": deviceId,
-                "x-jd-ts": String(ts),
-                "x-jd-nonce": nonce,
-                "x-jd-sign": sign
+                "X-JD-Ts": ts,
+                "X-JD-Nonce": nonce,
+                "X-JD-Sign": sign
             };
         }
         _normalizeDevice(data) {
             if (!data || typeof data !== "object") return null;
-            const device_id = String(data.device_id || "").trim();
-            const device_secret = String(data.device_secret || "").trim();
+            const source = data.data?.device ?? data.data ?? data.device ?? data;
+            if (!source || typeof source !== "object") return null;
+            const device_id = String(source.device_id || source.id || "").trim();
+            const device_secret = String(source.device_secret || source.secret || "").trim();
             return device_id && device_secret ? { device_id, device_secret } : null;
         }
         async registerDevice() {
-            const payload = {
-                platform: "android",
-                app_version: "official",
-                app_version_number: "1.9.44"
-            };
-            const bodyForSign = JSON.stringify(payload);
+            const url = JD_API_HOST + "/api/v2/devices";
             const signHeaders = await this.sign({
                 method: "POST",
                 path: "/api/v2/devices",
                 query: "",
-                body: bodyForSign,
+                body: "",
                 secret: this.initRegisterDeviceSecret,
                 deviceId: this.initRegisterDeviceId
             });
-            const res = await requestJdApi("POST", JD_API_HOST + "/api/v2/devices", {
+            const response = await requestJdApi("POST", url, {
                 ...signHeaders,
-                "x-jd-key": this.initRegisterDeviceId,
-                "user-agent": this.userAgent,
-                "content-type": "application/json"
-            }, bodyForSign);
-            if (!res || !res.success) {
-                throw new Error("[JavDB 签名] 设备注册失败: " + ((res && res.action) || "") + " " + ((res && res.message) || ""));
+                "X-JD-Key": this.initRegisterDeviceId,
+                "Accept": "application/json",
+                "Accept-Language": "zh-CN",
+                "Content-Type": "application/x-www-form-urlencoded"
+            }, "");
+            const device = this._normalizeDevice(response);
+            if (response?.success === false || !device) {
+                throw new Error("[JavDB 签名] 设备注册失败: " +
+                    String(response?.action || response?.message || "响应缺少 device_id / device_secret"));
             }
-            const device = this._normalizeDevice(res.data);
-            if (!device) throw new Error("[JavDB 签名] 设备注册响应缺少 device_id / device_secret");
             this._deviceCache = device;
             try {
                 localStorage.setItem("jhs_appDeviceData", JSON.stringify(device));
@@ -438,26 +438,52 @@
             }
             return this._devicePromise;
         }
-        async getHeaders({ method = "GET", url, body = "", needToken = true } = {}) {
+        async buildRequest({ method = "GET", url, needToken = true } = {}) {
             const device = await this.getDeviceInfo();
-            if (!device || !device.device_id || !device.device_secret) {
+            if (!device?.device_id || !device?.device_secret) {
                 throw new Error("无法获取有效的设备信息");
             }
-            const { path, query } = this.splitUrlAndQuery(url);
+
+            const requestUrl = new URL(url);
+            const params = new URLSearchParams(requestUrl.searchParams);
+            for (const [key, value] of Object.entries(this.appMetadata)) {
+                if (!params.has(key)) params.set(key, String(value));
+            }
+            if (!params.has("device_uuid")) params.set("device_uuid", this.deviceUuid);
+            params.sort();
+
+            const normalizedMethod = method.toUpperCase();
+            const requestBody = normalizedMethod === "POST" ? params.toString() : "";
+            if (normalizedMethod === "POST") {
+                requestUrl.search = "";
+            } else {
+                requestUrl.search = params.toString();
+            }
+
             const headers = {
                 ...await this.sign({
-                    method,
-                    path,
-                    query,
-                    body,
+                    method: normalizedMethod,
+                    path: requestUrl.pathname,
+                    query: requestUrl.search.slice(1),
+                    body: requestBody,
                     secret: device.device_secret,
                     deviceId: device.device_id
                 }),
-                "user-agent": this.userAgent
+                "X-JD-Device": device.device_id,
+                "Accept": "application/json",
+                "Accept-Language": "zh-CN"
             };
+            if (normalizedMethod === "POST") {
+                headers["Content-Type"] = "application/x-www-form-urlencoded";
+            }
             const token = needToken ? localStorage.getItem("jhs_appAuthorization") : null;
-            if (token) headers.authorization = "Bearer " + token;
-            return headers;
+            if (token) headers.Authorization = "Bearer " + token;
+
+            return {
+                url: requestUrl.href,
+                headers,
+                body: normalizedMethod === "POST" ? requestBody : undefined
+            };
         }
         clearDevice() {
             this._deviceCache = null;
@@ -506,20 +532,25 @@
     }
 
     async function requestSignedJdApi(url) {
-        let headers = await jdApiSigner.getHeaders({ method: "GET", url });
+        const send = async () => {
+            const request = await jdApiSigner.buildRequest({ method: "GET", url });
+            return requestJdApi("GET", request.url, request.headers, request.body);
+        };
         try {
-            return await requestJdApi("GET", url, headers);
+            return await send();
         } catch (error) {
-            // 设备签名被服务端拒绝时，重新注册设备后只重试一次。
-            if (error && (error.status === 401 || error.status === 403)) {
+            const action = error?.data?.action || error?.data?.error?.action || "";
+            const deviceExpired = /DeviceExpired|device-expired/i.test(String(action));
+            if (error && (error.status === 401 || error.status === 403 || deviceExpired)) {
                 jdApiSigner.clearDevice();
                 await jdApiSigner.getDeviceInfo(true);
-                headers = await jdApiSigner.getHeaders({ method: "GET", url });
-                return requestJdApi("GET", url, headers);
+                return send();
             }
             throw error;
         }
     }
+
+    // 评论优先使用新版 JavDB App 分页接口；不可用时回退到 JavDB 网页分页。
 
     // 评论数据改为读取 JavDB 自身分页页面，避免继续依赖旧的 md5 签名评论接口。
     function requestJavDbReviewPage(url) {
@@ -527,6 +558,7 @@
             GM_xmlhttpRequest({
                 method: "GET",
                 url,
+                headers: { "X-Requested-With": "XMLHttpRequest" },
                 responseType: "text",
                 onload: response => {
                     if (response.status >= 200 && response.status < 300) {
@@ -542,6 +574,34 @@
     }
 
     async function fetchReviews(movieId, page = 1, limit = 20) {
+        if (!movieId) return [];
+        const apiUrl = JD_API_HOST + "/api/v1/movies/" +
+            encodeURIComponent(movieId) + "/reviews?page=" +
+            encodeURIComponent(String(page)) + "&limit=" + encodeURIComponent(String(limit));
+        try {
+            const response = await requestSignedJdApi(apiUrl);
+            const payload = response?.data ?? response;
+            const nested = payload?.data ?? payload;
+            const records = Array.isArray(nested?.reviews)
+                ? nested.reviews
+                : (Array.isArray(payload?.reviews) ? payload.reviews : null);
+            if (!records) throw new Error("JavDB App 短评响应缺少 reviews 数组");
+            return records.map(review => ({
+                id: review.id == null ? "" : String(review.id),
+                username: String(review.username || review.author || "匿名用户"),
+                content: String(review.content ?? ""),
+                score: Number(review.score) || 0,
+                created_at: review.created_at || review.createdAt || null,
+                likes_count: Number(review.likes_count ?? review.likes) || 0,
+                liked: Boolean(review.liked)
+            }));
+        } catch (error) {
+            console.warn("[JavDB 增强] App 短评接口不可用，回退网页分页：", error);
+            return fetchReviewsFromWeb(movieId, page, limit);
+        }
+    }
+
+    async function fetchReviewsFromWeb(movieId, page = 1, limit = 20) {
         if (!movieId) return [];
 
         const startIndex = (page - 1) * limit;
@@ -679,7 +739,7 @@
         try {
             reviews = await fetchReviews(movieId, 1, 50);
         } catch (e) {
-            console.warn('[JavDB 增强] 第三方评论获取失败，保持原生样式:', e);
+            console.warn('[JavDB 增强] 评论数据获取失败，保持原生样式:', e);
         }
         // 无论成功失败都打标记，避免每次 DOM 变动都发请求
         reviewList.dataset.htReviewsMerged = 'true';
@@ -811,7 +871,7 @@
             `);
         }
 
-        const cacheKey = 'jhs_actress_info_cache';
+        const cacheKey = 'jhs_actress_info_cache_v2';
         const cacheData = (() => {
             try { return JSON.parse(localStorage.getItem(cacheKey)) || {}; }
             catch (e) { return {}; }
@@ -992,54 +1052,206 @@
         saveCache();
     }
     async function fetchActressInfo(name) {
-        // 特殊名称处理
-        if (name === '三上悠亞') name = '三上悠亜';
+        if (!name) return null;
+        if (name === "三上悠亞") name = "三上悠亜";
 
-        const url = JHS_ACTRESS_API_URL + encodeURIComponent(name);
-        // 必须走 GM_xmlhttpRequest（gmHttpGet）绕过浏览器 CORS 限制；
-        // 页面环境的 fetch 跨域抓取维基百科会被拦截，导致信息永远加载不出来
-        const html = await gmHttpGet(url);
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-
-        // 信息表行定位辅助：按 th 内链接 title / th 文本关键词找到对应 tr
-        const rowByTitle = title => {
-            const a = doc.querySelector(`a[title="${title}"]`);
-            return a ? a.closest('tr') : null;
+        const normalizeName = value => String(value || "")
+            .normalize("NFKC")
+            .replace(/[\s_]+/gu, "")
+            .toLowerCase();
+        const targetName = normalizeName(name);
+        const cleanWikiText = element => {
+            if (!element) return "";
+            const clone = element.cloneNode(true);
+            clone.querySelectorAll("style, script, sup.reference, [style]").forEach(node => {
+                const style = node.getAttribute("style") || "";
+                if (node.matches("style, script, sup.reference") || /display\s*:\s*none/i.test(style)) {
+                    node.remove();
+                }
+            });
+            return String(clone.textContent || "")
+                .normalize("NFKC")
+                .replace(/\[\s*(?:\d+|注\s*\d+)\s*\]/gu, " ")
+                .replace(/\s+/gu, " ")
+                .trim();
         };
-        const rowByTh = keyword => Array.from(doc.querySelectorAll('tr')).find(r => {
-            const th = r.querySelector('th');
-            return th && th.textContent.includes(keyword);
+        const fetchWikiPage = async url => {
+            const html = await gmHttpGet(url);
+            if (typeof html !== "string" || !html.trim()) return null;
+            return new DOMParser().parseFromString(html, "text/html");
+        };
+        const decodeWikiSlug = url => {
+            try {
+                return decodeURIComponent(new URL(url).pathname.slice("/wiki/".length))
+                    .normalize("NFKC");
+            } catch (_) {
+                return "";
+            }
+        };
+        const stripActressSuffix = value => String(value || "")
+            .normalize("NFKC")
+            .replace(/[ _]*\(AV女優\)$/u, "")
+            .trim();
+        const isDisambiguationPage = doc =>
+            !!doc.querySelector("#disambigbox, .dmbox, .mw-disambig") ||
+            /曖昧さ回避|消歧义/.test((doc.body?.textContent || "").slice(0, 500));
+
+        let url = JHS_ACTRESS_API_URL + encodeURIComponent(name);
+        let doc = await fetchWikiPage(url);
+        if (!doc) return null;
+
+        // 消歧义页只接受唯一且名称完全匹配的 AV 女優词条，避免误取同名人物。
+        if (isDisambiguationPage(doc)) {
+            const root = doc.querySelector("#mw-content-text .mw-parser-output, #mw-content-text, #bodyContent, main") || doc.body;
+            const candidates = new Set();
+            if (root) {
+                root.querySelectorAll("a[href]").forEach(anchor => {
+                    if (anchor.closest(".navbox, .vertical-navbox, .reflist, .references, .catlinks")) return;
+                    const href = anchor.getAttribute("href") || "";
+                    if (!href || href.startsWith("#")) return;
+                    let candidate;
+                    try {
+                        candidate = new URL(href, url);
+                    } catch (_) {
+                        return;
+                    }
+                    if (candidate.origin !== "https://ja.wikipedia.org" ||
+                        !candidate.pathname.startsWith("/wiki/")) return;
+                    const slug = decodeWikiSlug(candidate.href);
+                    if (!/[ _]*\(AV女優\)$/u.test(slug)) return;
+                    if (normalizeName(stripActressSuffix(slug)) !== targetName) return;
+                    candidate.hash = "";
+                    candidates.add(candidate.href);
+                });
+            }
+            if (candidates.size !== 1) return null;
+            url = Array.from(candidates)[0];
+            doc = await fetchWikiPage(url);
+            if (!doc || isDisambiguationPage(doc)) return null;
+        }
+
+        const rows = [];
+        doc.querySelectorAll("table tr").forEach(row => {
+            const th = row.querySelector(":scope > th") || row.querySelector("th");
+            const td = row.querySelector(":scope > td") || row.querySelector("td");
+            if (!th || !td) return;
+            const label = cleanWikiText(th);
+            const linkTitle = th.querySelector("a[title]")?.getAttribute("title") || "";
+            const value = cleanWikiText(td);
+            if (label || linkTitle) rows.push({ label: label + " " + linkTitle, value });
         });
-        const cellText = row => {
-            const td = row ? row.querySelector('td') : null;
-            return td ? td.textContent.trim() : '';
-        };
 
-        // 生日
-        const birthday = cellText(rowByTitle('誕生日'));
+        const slugName = stripActressSuffix(decodeWikiSlug(url));
+        const headingName = stripActressSuffix(cleanWikiText(doc.querySelector("#firstHeading")));
+        const aliases = rows
+            .filter(row => /別名|芸名|旧名|旧芸名|愛称|本名/u.test(row.label))
+            .flatMap(row => row.value.split(/[,，、/／;；\n]+/u))
+            .map(value => value.trim())
+            .filter(Boolean);
+        const nameMatches = normalizeName(slugName) === targetName ||
+            normalizeName(headingName) === targetName ||
+            aliases.some(alias => normalizeName(alias) === targetName);
+        const categories = Array.from(doc.querySelectorAll("#mw-normal-catlinks a"))
+            .map(cleanWikiText);
+        const isActressPage = /[ _]*\(AV女優\)$/u.test(decodeWikiSlug(url)) ||
+            categories.some(category => /のAV女優$/u.test(category)) ||
+            (nameMatches && !!doc.querySelector("table.infobox"));
+        if (!nameMatches || !isActressPage) return null;
 
-        // 年龄（现年齢）
-        const ageNum = parseInt(cellText(rowByTh('現年齢')), 10);
-        const age = Number.isFinite(ageNum) ? ageNum + '岁' : '';
+        let birthday = "";
+        let age = "";
+        let height = "";
+        let weight = "";
+        let threeSize = "";
+        let braSize = "";
+        let deceased = false;
+        let ageFromBirthday = null;
 
-        // 身高
-        const heightText = cellText(rowByTitle('身長'));
-        const height = heightText ? heightText.split(' ')[0] + 'cm' : '';
+        const isMissing = value =>
+            !value || /^(?:[―\-—]+|不明|非公開|非公表|未公表|未公開|未知|暂无|暫無)$/u.test(value.trim());
 
-        // 体重（形如 "45 kg / ― kg"，取斜杠后的当前体重；未知则留空）
-        const weightText = cellText(rowByTitle('体重'));
-        let weight = weightText.includes('/') ? weightText.split('/')[1].trim() : weightText;
-        if (!weight || weight.startsWith('―')) weight = '';
+        for (const row of rows) {
+            const label = row.label;
+            const value = row.value;
+            if (!value) continue;
 
-        // 三围
-        const threeSize = cellText(rowByTitle('スリーサイズ'));
+            if (/没年月日|死去|死亡日|命日/u.test(label)) {
+                deceased = true;
+                continue;
+            }
+            if (!birthday && (/誕生日|生年月日/u.test(label) || /誕生日/.test(label))) {
+                birthday = value
+                    .replace(/[（(]\s*(?:現在\s*)?\d{1,3}\s*[歳岁]\s*[)）]/gu, "")
+                    .trim();
+                if (/歳\s*没|岁\s*没|享年/u.test(value)) deceased = true;
+                const inlineAge = value.match(/[（(]\s*(?:現在\s*)?(\d{1,3})\s*[歳岁]\s*[)）]/u);
+                if (inlineAge && !deceased) {
+                    const parsed = Number.parseInt(inlineAge[1], 10);
+                    if (parsed >= 15 && parsed <= 99) ageFromBirthday = parsed;
+                }
+                continue;
+            }
+            if (!age && label.includes("現年齢")) {
+                const match = value.match(/(\d{1,3})/u);
+                if (match) {
+                    const parsed = Number.parseInt(match[1], 10);
+                    if (parsed >= 15 && parsed <= 99) age = parsed + "岁";
+                }
+                continue;
+            }
+            if (!height && (label.includes("身長") || /身長/.test(label))) {
+                const matches = Array.from(value.matchAll(/(\d+(?:\.\d+)?)\s*cm\b/giu));
+                if (matches.length) height = matches[matches.length - 1][1] + "cm";
+                continue;
+            }
+            if (!weight && label.includes("体重")) {
+                const parts = value.split("/").map(part => part.trim()).filter(Boolean);
+                const current = parts.slice().reverse().find(part => /\d+(?:\.\d+)?\s*kg\b/iu.test(part)) ||
+                    parts[parts.length - 1] || "";
+                if (!isMissing(current)) {
+                    weight = /\bkg\b/iu.test(current) ? current.replace(/\s*kg\b/iu, " kg") : current;
+                }
+                continue;
+            }
+            if (!threeSize && label.includes("スリーサイズ")) {
+                const normalized = value.replace(/\s*cm\b/giu, "").trim();
+                if (!isMissing(normalized)) threeSize = normalized;
+                continue;
+            }
+            if (!braSize && /ブラサイズ|カップサイズ|(?:^|\s)カップ(?:\s|$)/u.test(label)) {
+                if (!isMissing(value)) braSize = value;
+            }
+        }
 
-        // 罩杯（只取 td 的第一个文本节点，避免把引用角标带进来）
-        const braRow = rowByTh('ブラサイズ');
-        const braTd = braRow ? braRow.querySelector('td') : null;
-        const braSize = braTd && braTd.firstChild ? braTd.firstChild.textContent.trim() : '';
+        if (!age && !deceased) {
+            if (ageFromBirthday !== null) {
+                age = ageFromBirthday + "岁";
+            } else {
+                const birthMatch = birthday.match(/(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})\s*日?/u);
+                if (birthMatch) {
+                    const year = Number(birthMatch[1]);
+                    const month = Number(birthMatch[2]);
+                    const day = Number(birthMatch[3]);
+                    const date = new Date(year, month - 1, day);
+                    if (date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day) {
+                        const now = new Date();
+                        let years = now.getFullYear() - year;
+                        if (now.getMonth() + 1 < month ||
+                            (now.getMonth() + 1 === month && now.getDate() < day)) years--;
+                        if (years >= 15 && years <= 99) age = years + "岁";
+                    }
+                }
+            }
+        }
 
-        return { birthday, age, height, weight, threeSize, braSize, url };
+        if (!braSize && threeSize) {
+            const cupMatch = threeSize.match(/(?:^|\s)([A-O]\+?)\s*(?:カップ|cup)\b/iu);
+            if (cupMatch) braSize = cupMatch[1].toUpperCase();
+        }
+
+        return birthday || age || height || weight || threeSize || braSize
+            ? { birthday, age, height, weight, threeSize, braSize, url }
+            : null;
     }
 
     async function loadRelatedData(container, append = false) {
