@@ -8407,7 +8407,7 @@
                             continue;
                         }
                         if (translated.trim() === ref.original.trim()) {
-                            const hasJapaneseKana = /[\\u3040-\\u30ff\\u31f0-\\u31ff]/.test(ref.original);
+                            const hasJapaneseKana = /[\u3040-\u30ff\u31f0-\u31ff]/.test(ref.original);
                             if (hasJapaneseKana) {
                                 msTranslationDebug('result.japanese_retry_started', {
                                     index: i,
