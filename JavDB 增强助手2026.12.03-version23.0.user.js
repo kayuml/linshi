@@ -7229,6 +7229,7 @@
     // ==================== 内置谷歌翻译增强 ====================
     const MS_TRANSLATE_SELECTORS = [
         'h2.title.is-4',
+        'h1.article-detail-title', // 资讯详情页标题
         '.movie-list .box',
         '.tile-item', // 支持“TA（们）还出演过”等 tile 小图列表
         'a.article-item', // 资讯文章卡片
