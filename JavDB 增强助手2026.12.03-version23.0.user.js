@@ -3952,16 +3952,28 @@
         if (cacheData[carNum]) {
             const oldCachedUrl = cacheData[carNum];
             const cachedUrl = normalizeJavStoreImageUrl(oldCachedUrl);
-            if (cachedUrl && await probeJavStoreImage(cachedUrl)) {
+            let cachedHost = '';
+            try { cachedHost = new URL(cachedUrl || oldCachedUrl).hostname.toLowerCase(); } catch (e) {}
+            const isJavStoreCache = cachedHost === 'javstore.net' || cachedHost.endsWith('.javstore.net');
+
+            // 旧版本会把 ProjectJav / JavFree 的成功结果写入同一缓存。
+            // 非 JavStore 缓存不能直接短路最高优先级来源，否则更新解析器后仍会一直显示旧的 JavFree 图片。
+            if (cachedUrl && isJavStoreCache && await probeJavStoreImage(cachedUrl)) {
                 if (cachedUrl !== oldCachedUrl) {
                     cacheData[carNum] = cachedUrl;
                     try { localStorage.setItem(SCREENSHOT_CACHE_KEY, JSON.stringify(cacheData)); } catch (e) {}
                 }
                 return cachedUrl;
             }
+
             delete cacheData[carNum];
             try { localStorage.setItem(SCREENSHOT_CACHE_KEY, JSON.stringify(cacheData)); } catch (e) {}
-            console.warn('[JavDB增强助手] 已清除失效的长缩略图缓存:', carNum, oldCachedUrl);
+            console.warn(
+                '[JavDB增强助手] 已忽略旧长缩略图缓存，重新按 JavStore 优先级查询:',
+                carNum,
+                oldCachedUrl,
+                isJavStoreCache ? '(JavStore 缓存失效)' : '(旧版备用来源缓存)'
+            );
         }
         // 并发去重：同一番号多个入口（📏按钮/详情页块）同时请求时只发一轮 javstore 抓取
         getScreenshot._pending = getScreenshot._pending || {};
