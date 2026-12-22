@@ -57,6 +57,8 @@
         linkRewrite: false,          // 链接重写到最新域名（目标域名从顶部域名栏自动获取，不再硬编码）
         customRewriteDomain: '',     // 自定义重写域名（优先级高于自动获取的域名，留空则用自动获取）
         retryButton: true,           // 显示重新翻译按钮（默认开启）
+        translationStatusMarks: true, // Google 翻译状态分级标记
+        msStatusLegendOpen: false,    // 翻译状态图例展开状态
         autoReload503: true,         // 503错误页自动重载（默认开启）
         downloadMark: true,          // 已下载标记（默认开启）
         loadReviews: false,          // 查看评论信息（默认关闭）
@@ -1325,6 +1327,7 @@
             { key: 'openNewTab', label: '新窗口打开链接', desc: '影片/演员等链接及"搜索"在新窗口打开；底部分页保持当前页跳转，防标签页爆炸' },
             { key: 'linkRewrite', label: '链接域名重写', desc: '在 javdb.com 页面将链接重写为顶部域名栏获取的最新域名（开启后可在下方自定义域名，自定义优先）' },    
             { key: 'retryButton', label: '显示重试按钮', desc: '显示手动重新翻译按钮（依赖「简体中文翻译」开关）' },
+            { key: 'translationStatusMarks', label: '显示翻译状态标记', desc: '为排队、翻译中、失败和引擎拒译的内容添加分级标记' },
             { key: 'autoReload503', label: '503自动重载', desc: '检测到"503 Service Temporarily Unavailable"错误页时自动重载重试（限次防死循环）' },
             { key: 'downloadMark', label: '已下载标记', desc: '列表页封面添加✓标记按钮，并提供已下载列表（查看/添加/编辑/删除）' },
             { key: 'loadReviews', label: '评论与磁链增强', desc: '补全原生短评用户名&具体发表时间、追加第三方评论，并隐藏"更多短评需VIP"提示，同时对磁链列表进行卡片化排版美化' },
@@ -1371,6 +1374,27 @@
                         </div>` : ''}
                     </div>`;
                 }).join('')}
+                <div id="javdb-ms-st-box" class="javdb-ms-st-box">
+                    <div class="javdb-ms-st-head">
+                        <span class="javdb-ms-st-title">Google 翻译状态总览</span>
+                        <button id="javdb-ms-legend-btn" class="javdb-ms-st-btn" type="button">图例</button>
+                    </div>
+                    <div class="javdb-ms-st-bar"><i id="javdb-ms-st-fill" class="javdb-ms-st-bar-fill"></i></div>
+                    <div class="javdb-ms-st-chips">
+                        <div class="javdb-ms-st-chip done">✓ 已翻译<b id="javdb-ms-num-done">0</b></div>
+                        <div class="javdb-ms-st-chip busy">◌ 排队/翻译中<b><span id="javdb-ms-num-pending">0</span>/<span id="javdb-ms-num-working">0</span></b></div>
+                        <div class="javdb-ms-st-chip fail">⚠ 失败<b id="javdb-ms-num-failed">0</b></div>
+                        <div class="javdb-ms-st-chip same">⊘ 拒译<b id="javdb-ms-num-same">0</b></div>
+                    </div>
+                    <div class="javdb-ms-st-actions"><button id="javdb-ms-retry-failed" type="button" disabled>一键重试失败项</button></div>
+                    <div id="javdb-ms-st-legend" class="javdb-ms-st-legend">
+                        <div><strong>蓝粉白渐变</strong>翻译完成</div>
+                        <div><strong>淡蓝点线</strong>排队中，等待翻译引擎</div>
+                        <div><strong>蓝色波浪</strong>正在翻译</div>
+                        <div><strong>玫红警示</strong>翻译失败，可一键重试</div>
+                        <div><strong>灰色 ⊘</strong>引擎返回原文，按拒译/无需翻译处理</div>
+                    </div>
+                </div>
             </div>
             ${showVideoQualitySection ? `
             <div class="javdb-settings-section">
@@ -1430,6 +1454,20 @@
             overlay.classList.remove('active');    
         };    
   
+        // 翻译状态总览：图例与失败项一键重试。
+        const msLegendBtn = panel.querySelector('#javdb-ms-legend-btn');
+        const msLegend = panel.querySelector('#javdb-ms-st-legend');
+        if (msLegend) msLegend.classList.toggle('show', !!config.msStatusLegendOpen);
+        if (msLegendBtn) msLegendBtn.classList.toggle('on', !!config.msStatusLegendOpen);
+        if (msLegendBtn) msLegendBtn.addEventListener('click', () => {
+            config.msStatusLegendOpen = !config.msStatusLegendOpen;
+            if (msLegend) msLegend.classList.toggle('show', config.msStatusLegendOpen);
+            msLegendBtn.classList.toggle('on', config.msStatusLegendOpen);
+            saveConfig();
+        });
+        const retryFailedBtn = panel.querySelector('#javdb-ms-retry-failed');
+        if (retryFailedBtn) retryFailedBtn.addEventListener('click', () => retryFailedMsTranslations(true));
+
         // 更新重试按钮的禁用视觉状态（不改变实际配置值）
         function updateRetryButtonDisabledState(panelEl) {
             const retryToggle = panelEl.querySelector('.javdb-toggle[data-key="retryButton"]');
@@ -1454,6 +1492,10 @@
                 // 切换翻译开关时联动更新重试按钮视觉状态
                 if (key === 'translation') {
                     updateRetryButtonDisabledState(panel);
+                    renderMsTranslationStats();
+                }
+                if (key === 'translationStatusMarks') {
+                    refreshMsStatusDecorations();
                 }
                 // 切换链接域名重写开关时联动显隐其域名配置子区块
                 if (key === 'linkRewrite') {
@@ -3997,6 +4039,154 @@
         // 添加更多需要替换的词语
     };  
   
+    // Google 翻译状态可视化：使用独立 data 属性，不改变原有 data-ms-translated 调度状态。
+    const JAVDB_MS_STATUS_CLASSES = {
+        pending: 'javdb-ms-status-pending',
+        working: 'javdb-ms-status-working',
+        failed: 'javdb-ms-status-failed',
+        same: 'javdb-ms-status-same'
+    };
+    let msStatusRefreshTimer = null;
+    let msAutoRetryTimer = null;
+    let msAutoRetryRound = 0;
+    const MS_AUTO_RETRY_MAX = 3;
+
+    function ensureMsStatusStyles() {
+        if (document.getElementById('javdb-ms-status-style')) return;
+        const style = document.createElement('style');
+        style.id = 'javdb-ms-status-style';
+        style.textContent =
+            '.ms-translated-text{font-weight:700!important;color:transparent!important;background:linear-gradient(90deg,#5BCEFA 0%,#c8e8ff 40%,#F5A9B8 100%);-webkit-background-clip:text!important;background-clip:text;-webkit-text-fill-color:transparent!important;}' +
+            '.javdb-ms-status-pending{text-decoration:underline dotted rgba(91,206,250,.9)!important;text-underline-offset:3px;}' +
+            '.javdb-ms-status-pending::after{content:" …";color:#5BCEFA;font-size:.85em;font-weight:700;}' +
+            '.javdb-ms-status-working{text-decoration:underline wavy rgba(91,206,250,.95)!important;text-underline-offset:3px;animation:javdb-ms-working-pulse 1.4s ease-in-out infinite;}' +
+            '.javdb-ms-status-working::after{content:" ◌";display:inline-block;color:#5BCEFA;font-size:.95em;font-weight:800;animation:javdb-ms-working-spin 1.1s linear infinite;}' +
+            '.javdb-ms-status-failed{outline:1px dashed rgba(245,100,132,.9)!important;outline-offset:2px;text-decoration:underline wavy rgba(245,100,132,.9)!important;text-underline-offset:3px;}' +
+            '.javdb-ms-status-failed::after{content:" ⚠";color:#F56C8C;font-size:.9em;font-weight:800;}' +
+            '.javdb-ms-status-same{text-decoration:underline dotted rgba(150,150,160,.9)!important;text-underline-offset:3px;}' +
+            '.javdb-ms-status-same::after{content:" ⊘";color:#999;font-size:.9em;font-weight:700;}' +
+            '@keyframes javdb-ms-working-pulse{0%,100%{text-decoration-color:rgba(91,206,250,.45)}50%{text-decoration-color:rgba(91,206,250,1)}}' +
+            '@keyframes javdb-ms-working-spin{to{transform:rotate(360deg)}}' +
+            '.javdb-ms-st-box{margin:14px 0 2px;padding:13px 14px;border:1px solid rgba(91,206,250,.25);border-radius:10px;background:linear-gradient(135deg,rgba(91,206,250,.07),rgba(245,169,184,.07));}' +
+            '.javdb-ms-st-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;}' +
+            '.javdb-ms-st-title{font-size:13px;font-weight:800;background:linear-gradient(90deg,#5BCEFA,#fff 55%,#F5A9B8);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}' +
+            '.javdb-ms-st-btn{border:1px solid rgba(91,206,250,.4);border-radius:999px;padding:4px 10px;background:rgba(91,206,250,.10);color:#319ac5;font-size:11px;cursor:pointer;}' +
+            '.javdb-ms-st-btn:hover{background:rgba(91,206,250,.2);}' +
+            '.javdb-ms-st-bar{height:6px;border-radius:999px;overflow:hidden;background:rgba(128,128,128,.18);margin-bottom:10px;}' +
+            '.javdb-ms-st-bar-fill{display:block;height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#5BCEFA,#fff 52%,#F5A9B8);transition:width .35s ease;}' +
+            '.javdb-ms-st-chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;}' +
+            '.javdb-ms-st-chip{min-width:0;padding:7px 3px;border-radius:8px;text-align:center;font-size:10px;background:rgba(128,128,128,.08);border:1px solid rgba(128,128,128,.16);}' +
+            '.javdb-ms-st-chip b{display:block;font-size:16px;margin-top:3px;font-variant-numeric:tabular-nums;}' +
+            '.javdb-ms-st-chip.done{color:#319ac5;border-color:rgba(91,206,250,.35);}' +
+            '.javdb-ms-st-chip.busy{color:#319ac5;border-color:rgba(91,206,250,.5);}' +
+            '.javdb-ms-st-chip.fail{color:#e65e7c;border-color:rgba(245,100,132,.45);}' +
+            '.javdb-ms-st-chip.same{color:#888;}' +
+            '.javdb-ms-st-actions{display:flex;justify-content:flex-end;margin-top:10px;}' +
+            '#javdb-ms-retry-failed{padding:7px 13px;border-radius:7px;border:1px solid rgba(245,100,132,.55);background:linear-gradient(180deg,rgba(255,107,129,.25),rgba(255,107,129,.09));color:#d94e70;font-size:12px;font-weight:700;cursor:pointer;}' +
+            '#javdb-ms-retry-failed:disabled{opacity:.35;filter:grayscale(1);cursor:not-allowed;}' +
+            '.javdb-ms-st-legend{display:none;margin-top:10px;padding-top:9px;border-top:1px solid rgba(128,128,128,.18);font-size:11px;line-height:1.9;color:#888;}' +
+            '.javdb-ms-st-legend.show{display:block;}' +
+            '.javdb-ms-st-legend strong{display:inline-block;min-width:58px;}' +
+            'html[data-theme="dark"] .javdb-ms-st-box{background:linear-gradient(135deg,rgba(91,206,250,.08),rgba(245,169,184,.08));}' +
+            '@media(prefers-reduced-motion:reduce){.javdb-ms-status-working,.javdb-ms-status-working::after{animation:none!important;}}';
+        (document.head || document.documentElement).appendChild(style);
+    }
+
+    function applyMsStatusDecoration(el) {
+        if (!el || el.nodeType !== 1) return;
+        Object.values(JAVDB_MS_STATUS_CLASSES).forEach(cls => el.classList.remove(cls));
+        const status = el.getAttribute('data-javdb-ms-status');
+        if (config.translationStatusMarks && status && JAVDB_MS_STATUS_CLASSES[status]) el.classList.add(JAVDB_MS_STATUS_CLASSES[status]);
+    }
+
+    function scheduleMsStatusRefresh() {
+        clearTimeout(msStatusRefreshTimer);
+        msStatusRefreshTimer = setTimeout(renderMsTranslationStats, 140);
+    }
+
+    function setMsTranslationStatus(el, status, message) {
+        if (!el || el.nodeType !== 1) return;
+        if (!status || status === 'done') {
+            el.removeAttribute('data-javdb-ms-status');
+            el.removeAttribute('data-javdb-ms-status-msg');
+        } else {
+            el.setAttribute('data-javdb-ms-status', status);
+            if (message) el.setAttribute('data-javdb-ms-status-msg', message);
+            else el.removeAttribute('data-javdb-ms-status-msg');
+        }
+        applyMsStatusDecoration(el);
+        scheduleMsStatusRefresh();
+    }
+
+    function refreshMsStatusDecorations() {
+        document.querySelectorAll('[data-javdb-ms-status]').forEach(applyMsStatusDecoration);
+        scheduleMsStatusRefresh();
+    }
+
+    function renderMsTranslationStats() {
+        if (!document.getElementById('javdb-ms-st-box')) return;
+        const count = selector => document.querySelectorAll(selector).length;
+        const stats = {
+            done: count('[data-javdb-ms-done="true"]'),
+            pending: count('[data-javdb-ms-status="pending"]'),
+            working: count('[data-javdb-ms-status="working"]'),
+            failed: count('[data-javdb-ms-status="failed"]'),
+            same: count('[data-javdb-ms-status="same"]')
+        };
+        const total = stats.done + stats.pending + stats.working + stats.failed + stats.same;
+        const setValue = (id, value) => {
+            const el = document.getElementById(id);
+            if (el && el.textContent !== String(value)) el.textContent = String(value);
+        };
+        setValue('javdb-ms-num-done', stats.done);
+        setValue('javdb-ms-num-pending', stats.pending);
+        setValue('javdb-ms-num-working', stats.working);
+        setValue('javdb-ms-num-failed', stats.failed);
+        setValue('javdb-ms-num-same', stats.same);
+        const fill = document.getElementById('javdb-ms-st-fill');
+        if (fill) fill.style.width = (total ? Math.round(stats.done / total * 100) : 0) + '%';
+        const retry = document.getElementById('javdb-ms-retry-failed');
+        if (retry) retry.disabled = !config.translation || stats.failed === 0;
+    }
+
+    function retryFailedMsTranslations(isManual) {
+        if (!config.translation) return;
+        if (isManual !== false) {
+            clearTimeout(msAutoRetryTimer);
+            msAutoRetryRound = 0;
+        }
+        const failed = Array.from(document.querySelectorAll('[data-javdb-ms-status="failed"]'));
+        failed.forEach(el => {
+            el.removeAttribute('data-ms-translated');
+            el.removeAttribute('data-javdb-ms-done');
+            setMsTranslationStatus(el, 'pending', '重新排队');
+        });
+        if (failed.length) runMsTranslation();
+        else scheduleMsStatusRefresh();
+    }
+
+    function scheduleMsAutoRetry() {
+        clearTimeout(msAutoRetryTimer);
+        if (!config.translation) {
+            msAutoRetryRound = 0;
+            return;
+        }
+        if (!document.querySelector('[data-javdb-ms-status="failed"]')) {
+            msAutoRetryRound = 0;
+            return;
+        }
+        if (msAutoRetryRound >= MS_AUTO_RETRY_MAX) return;
+        msAutoRetryTimer = setTimeout(() => {
+            if (!config.translation) return;
+            if (document.querySelector('[data-javdb-ms-status="working"],[data-javdb-ms-status="pending"]')) {
+                scheduleMsAutoRetry();
+                return;
+            }
+            msAutoRetryRound++;
+            retryFailedMsTranslations(false);
+        }, 5000 * (msAutoRetryRound + 1));
+    }
+
     // 使用逐字符扫描和最长匹配算法替换字符串中的内容
     function replaceWithMapping(text, mapping) {
         if (!text) return "";
@@ -4490,6 +4680,7 @@
             btn.disabled = true;
             setTimeout(() => {
                 runTranslation();
+                retryFailedMsTranslations(true);
                 btn.disabled = false;
             }, 100);
         };
@@ -5535,12 +5726,10 @@
 
     // 把卡在 pending/failed 的条目重置为待翻译，供验证完成后重新调度
     function sweepStuckMsTranslations() {
-        let n = 0;
         document.querySelectorAll('[data-ms-translated="pending"],[data-ms-translated="failed"]').forEach(el => {
             el.removeAttribute('data-ms-translated');
-            n++;
+            setMsTranslationStatus(el, null);
         });
-        return n;
     }
 
     // 验证完成后恢复翻译（防抖 + 随机错峰，避免多标签页同时爆发请求）
@@ -5693,8 +5882,8 @@
             if (items.length === 1) {
                 const t = await translateOne(items[0]);
                 // 🛡️ 防缓存污染：译文存在且与原文不同才写缓存
-                if (t && t !== items[0]) {
-                    cache[items[0]] = t;
+                if (t) {
+                    if (t !== items[0]) cache[items[0]] = t;
                     results[uncachedIndices[startIndex]] = t;
                 }
                 return;
@@ -5706,8 +5895,8 @@
             if (parts && parts.length === items.length) {
                 items.forEach((orig, j) => {
                     const t = (parts[j] || '').trim();
-                    if (t && t !== orig) {
-                        cache[orig] = t;
+                    if (t) {
+                        if (t !== orig) cache[orig] = t;
                         results[uncachedIndices[startIndex + j]] = t;
                     }
                 });
@@ -5715,8 +5904,8 @@
                 // 分隔符被破坏 → 降级逐条翻译（同样带防污染）
                 for (let j = 0; j < items.length; j++) {
                     const t = await translateOne(items[j]);
-                    if (t && t !== items[j]) {
-                        cache[items[j]] = t;
+                    if (t) {
+                        if (t !== items[j]) cache[items[j]] = t;
                         results[uncachedIndices[startIndex + j]] = t;
                     }
                 }
@@ -5929,8 +6118,9 @@
 
         const cleanTrans = translatedText.replace(/\s+/g, ' ').trim();
         const transSpan = document.createElement('span');
+        transSpan.className = 'ms-translated-text';
         transSpan.textContent = cleanTrans;
-        transSpan.style.cssText = `font-weight: bold; font-size: 1.1rem; line-height: 1.4; word-break: break-all; color: #666;`;
+        transSpan.style.cssText = `font-weight: bold; font-size: 1.1rem; line-height: 1.4; word-break: break-all;`;
 
         const copyTransBtn = document.createElement('button');
         copyTransBtn.className = 'copy-btn';
@@ -6001,8 +6191,9 @@
         transRow.style.cssText = `display: flex; align-items: center; gap: 10px; flex-wrap: wrap;`;
 
         const transSpan = document.createElement('span');
+        transSpan.className = 'ms-translated-text';
         transSpan.textContent = `${label}：${cleanTrans}`;
-        transSpan.style.cssText = `font-weight: bold; font-size: 0.95rem; color: #666;`;
+        transSpan.style.cssText = `font-weight: bold; font-size: 0.95rem;`;
 
         const copyTransBtn = document.createElement('button');
         copyTransBtn.className = 'copy-btn';
@@ -6036,11 +6227,9 @@
         if (theme === 'dark') {
             wrapper.style.background = 'rgba(255,255,255,0.04)';
             if (div) div.style.borderBottomColor = 'rgba(255,255,255,0.1)';
-            if (span) span.style.color = '#aaa';
         } else {
             wrapper.style.background = 'rgba(0,0,0,0.03)';
             if (div) div.style.borderBottomColor = 'rgba(0,0,0,0.1)';
-            if (span) span.style.color = '#666';
         }
     }
 
@@ -6069,226 +6258,220 @@
         observer.observe(document.documentElement, { attributes: true });
     }
 
-    // ---------- 元素级翻译（智能分发 + 列表页强制空格） ----------
+    // ---------- 元素级翻译（分级状态 + 详情页独立处理） ----------
     async function msTranslateElement(element) {
         if (!element || element.dataset.msTranslated === 'true' || element.dataset.msTranslated === 'pending') return;
         element.dataset.msTranslated = 'pending';
         element.dataset.msProtected = 'true';
+        setMsTranslationStatus(element, 'pending');
 
         try {
-            // 检查是否为需要跳过的特殊元素
             if (shouldSkipMsTranslate(element)) {
                 element.dataset.msTranslated = 'skipped';
+                setMsTranslationStatus(element, null);
                 return;
             }
 
-            // 【列表页处理】精准定位、保护番号、强制补空格、翻译Title
-            if (isMsListCard(element)) {
-                // 1. 翻译悬浮提示 title 属性
-                const originalTitleAttr = element.getAttribute('title');
-                if (originalTitleAttr && originalTitleAttr.trim().length > 0) {
-                    const titleResults = await msTranslateBatch([originalTitleAttr]);
-                    if (titleResults[0] && titleResults[0] !== originalTitleAttr) {
-                        element.setAttribute('title', titleResults[0].replace(/\s+/g, ' ').trim());
-                    }
-                }
-
-                // 2. 翻译可见文本（排除 strong 番号，强制补空格）
-                const titleContainer = element.querySelector('.video-title, .article-title') || element; // 🚀 增加 .article-title
-                const nodesData = extractListItemText(titleContainer);
-
-                if (nodesData.length > 0) {
-                    const texts = nodesData.map(d => d.node.textContent);
-                    const results = await msTranslateBatch(texts);
-
-                    // 回填译文
-                    for (let i = 0; i < results.length; i++) {
-                        let translated = results[i];
-                        if (!translated) continue;
-
-                        // 🚀 后置抛光：季集转换 + 残料二次翻译
-                        translated = applySeasonPatterns(translated);
-                        translated = await polishLeftovers(translated);
-
-                        if (translated !== texts[i]) {
-                            let finalText = translated.trim();
-                            // 【核心修复】如果标记为需要空格，且译文开头不是空格，则手动补一个
-                            if (nodesData[i].needsSpace && !finalText.startsWith(' ')) {
-                                finalText = ' ' + finalText;
-                            }
-                            nodesData[i].node.nodeValue = finalText;
-                        }
-                    }
-                }
-
-                element.dataset.msTranslated = 'true';
-                return;
-            }
-
-            // 【详情页处理】h2.title.is-4
+            setMsTranslationStatus(element, 'working');
             const isInfoItem = element.querySelector('.section-subtitle') !== null;
             const rawText = extractCoreText(element);
-
-            if (rawText.length === 0) {
+            if (!rawText.length) {
                 element.dataset.msTranslated = 'true';
+                setMsTranslationStatus(element, null);
                 return;
             }
 
-            // 🚀 番号保护：送翻前剥离番号，杜绝 "MIRD-102" 被翻成 "死了-102"
-            const CAR_NUM_RE = /^[A-Za-z0-9_.@&-]+-\d+[A-Za-z0-9_.@&-]*$/i;
+            const carNumPattern = /^[A-Za-z0-9_.@&-]+-\d+[A-Za-z0-9_.@&-]*$/i;
             let carNum = '';
             let textToTranslate = rawText;
-
             if (!isInfoItem) {
-                // 优先取「复制番号」按钮/首个 strong 的精确番号，并用番号格式校验，防止把整条标题误当番号
-                let code = (typeof extractDetailCode === 'function') ? (extractDetailCode() || '') : '';
-                if (code && CAR_NUM_RE.test(code)) carNum = code;
-
+                const code = (typeof extractDetailCode === 'function') ? (extractDetailCode() || '') : '';
+                if (code && carNumPattern.test(code)) carNum = code;
                 if (carNum && textToTranslate.includes(carNum)) {
                     textToTranslate = textToTranslate.split(carNum).join('').trim();
                 } else {
-                    // 兜底：按正则剥离开头的番号串
-                    const m = textToTranslate.match(/^([A-Za-z0-9_.@&-]+-\d+[A-Za-z0-9_.@&-]*)\s+/);
-                    if (m) {
-                        carNum = m[1];
-                        textToTranslate = textToTranslate.slice(m[0].length).trim();
+                    const match = textToTranslate.match(/^([A-Za-z0-9_.@&-]+-\d+[A-Za-z0-9_.@&-]*)\s+/);
+                    if (match) {
+                        carNum = match[1];
+                        textToTranslate = textToTranslate.slice(match[0].length).trim();
                     }
                 }
             }
 
-            if (textToTranslate.length === 0) {
+            if (!textToTranslate.length) {
                 element.dataset.msTranslated = 'true';
+                setMsTranslationStatus(element, null);
                 return;
             }
 
             const results = await msTranslateBatch([textToTranslate]);
             let translated = results[0];
-
-            if (translated && translated !== textToTranslate) {
-                // 先抛光（季集模式 + 残料二次翻译），再原样拼回番号，
-                // 确保番号不会进入谷歌/抛光流程被二次处理
-                translated = applySeasonPatterns(translated);
-                translated = await polishLeftovers(translated);
-                const finalText = carNum ? `${carNum} ${translated}` : translated;
-
-                if (isInfoItem) {
-                    const subtitleEl = element.querySelector('.section-subtitle');
-                    const label = subtitleEl ? subtitleEl.textContent.trim() : '信息';
-                    createInfoItemWrapper(element, finalText, label);
-                } else {
-                    createMovieTitleWrapper(element, finalText);
-                }
-            } else {
-                // API 失败，不打上 true 标记，允许下次重试
+            if (translated === null || translated === undefined || translated === '') {
                 element.dataset.msTranslated = 'failed';
+                setMsTranslationStatus(element, 'failed',
+                    Date.now() - lastMsBlockedAt < 30000 ? 'Google 风控拦截' : '翻译请求失败');
+                return;
             }
-        } catch (e) {
-            console.error('[JavDB 增强助手] 谷歌翻译元素失败:', e);
+            if (translated.trim() === textToTranslate.trim()) {
+                element.dataset.msTranslated = 'true';
+                setMsTranslationStatus(element, 'same', '引擎返回原文，保留原文');
+                return;
+            }
+
+            translated = applySeasonPatterns(translated);
+            translated = await polishLeftovers(translated);
+            const finalText = carNum ? carNum + ' ' + translated : translated;
+            if (isInfoItem) {
+                const subtitleEl = element.querySelector('.section-subtitle');
+                const label = subtitleEl ? subtitleEl.textContent.trim() : '信息';
+                createInfoItemWrapper(element, finalText, label);
+            } else {
+                createMovieTitleWrapper(element, finalText);
+            }
+            element.dataset.msTranslated = 'true';
+            element.setAttribute('data-javdb-ms-done', 'true');
+            setMsTranslationStatus(element, null);
+        } catch (error) {
+            console.error('[JavDB 增强助手] 谷歌翻译元素失败:', error);
             element.dataset.msTranslated = 'failed';
+            setMsTranslationStatus(element, 'failed', error && error.message ? error.message : '翻译过程异常');
         }
     }
 
-    // ---------- 入口函数（列表页并发优化版） ----------
+    // ---------- 入口函数（列表批量翻译 + 状态聚合） ----------
     async function runMsTranslation() {
         if (!config.translation) return;
         try {
             const elements = document.querySelectorAll(MS_TRANSLATE_SELECTORS);
             const pending = Array.from(elements).filter(el =>
-                el.dataset.msTranslated !== 'true' && 
+                el.dataset.msTranslated !== 'true' &&
                 el.dataset.msTranslated !== 'pending' &&
                 el.dataset.msTranslated !== 'skipped'
             );
-            if (pending.length === 0) return;
+            if (!pending.length) {
+                scheduleMsStatusRefresh();
+                return;
+            }
 
-            // 【优化】列表页 .box 元素先批量收集文本，一次性翻译后再回填
-            // 🚀 核心修复：同时识别 .box、.tile-item、.article-item 及"每周推荐"卡片为列表项，走批量翻译通道
             const listItems = pending.filter(el => isMsListCard(el));
             const detailItems = pending.filter(el => !isMsListCard(el));
 
-            // 列表页并发处理：收集所有待翻译文本 → 单次批量API → 统一回填
-            if (listItems.length > 0) {
+            if (listItems.length) {
                 const allTexts = [];
-                const allNodeRefs = []; // { node, needsSpace, itemIndex }
-                const titleAttrMap = []; // { element, originalTitle }
+                const allNodeRefs = [];
+                const outcomes = new Map();
 
-                // 第一轮：收集
                 for (const item of listItems) {
                     item.dataset.msTranslated = 'pending';
                     item.dataset.msProtected = 'true';
+                    item.removeAttribute('data-javdb-ms-done');
+                    setMsTranslationStatus(item, 'pending');
+                    outcomes.set(item, { success: false, same: false, failed: false, hasTarget: false });
 
-                    // 收集 title 属性
-                    const origTitle = item.getAttribute('title');
-                    if (origTitle && origTitle.trim()) {
-                        titleAttrMap.push({ element: item, originalTitle: origTitle });
-                        allTexts.push(origTitle);
-                        allNodeRefs.push(null); // title 占位标记
+                    const originalTitle = item.getAttribute('title');
+                    if (originalTitle && originalTitle.trim()) {
+                        allTexts.push(originalTitle);
+                        allNodeRefs.push({ type: 'title', item: item, original: originalTitle });
+                        outcomes.get(item).hasTarget = true;
                     }
 
-                    // 收集可见文本节点
-                    const container = item.querySelector('.video-title') || item;
+                    const container = item.querySelector('.video-title, .article-title') || item;
                     const nodesData = extractListItemText(container);
-                    for (const d of nodesData) {
-                        allTexts.push(d.node.textContent);
-                        allNodeRefs.push({ node: d.node, needsSpace: d.needsSpace, isTitle: false, item: item });
+                    for (const data of nodesData) {
+                        const original = data.node.textContent || '';
+                        allTexts.push(original);
+                        allNodeRefs.push({
+                            type: 'text',
+                            item: item,
+                            node: data.node,
+                            original: original,
+                            needsSpace: data.needsSpace
+                        });
+                        outcomes.get(item).hasTarget = true;
                     }
                 }
 
-                // 第二轮：单次批量翻译
-                if (allTexts.length > 0) {
+                if (allTexts.length) {
+                    listItems.forEach(item => setMsTranslationStatus(item, 'working'));
                     const results = await msTranslateBatch(allTexts);
 
-                    // 第三轮：统一回填（记录每个卡片是否拿到译文，供风控失败标记判断）
-                    const gotResultItems = new Set();
-                    let titleIdx = 0;
                     for (let i = 0; i < results.length; i++) {
                         const ref = allNodeRefs[i];
+                        if (!ref) continue;
+                        const outcome = outcomes.get(ref.item);
                         let translated = results[i];
-                        
-                        // 如果 API 失败 (null)，跳过
-                        if (!translated) continue;
 
-                        // 🚀 后置抛光：季集转换 + 残料二次翻译
+                        if (translated === null || translated === undefined || translated === '') {
+                            outcome.failed = true;
+                            continue;
+                        }
+                        if (translated.trim() === ref.original.trim()) {
+                            outcome.same = true;
+                            continue;
+                        }
+
                         translated = applySeasonPatterns(translated);
                         translated = await polishLeftovers(translated);
-
-                        if (ref === null) {
-                            // 回填 title 属性
-                            const map = titleAttrMap[titleIdx++];
-                            if (map && translated !== map.originalTitle) {
-                                map.element.setAttribute('title', translated.replace(/\s+/g, ' ').trim());
-                                gotResultItems.add(map.element);
+                        if (ref.type === 'title') {
+                            const cleanTitle = translated.replace(/\s+/g, ' ').trim();
+                            if (cleanTitle && cleanTitle !== ref.original.trim()) {
+                                ref.item.setAttribute('title', cleanTitle);
+                                outcome.success = true;
+                            } else {
+                                outcome.same = true;
                             }
                         } else {
-                            // 回填文本节点
                             let finalText = translated.trim();
-                            if (ref.needsSpace && !finalText.startsWith(' ')) {
-                                finalText = ' ' + finalText;
+                            if (ref.needsSpace && !finalText.startsWith(' ')) finalText = ' ' + finalText;
+                            if (finalText.trim() !== ref.original.trim() && ref.node.parentNode) {
+                                const span = document.createElement('span');
+                                span.className = 'ms-translated-text';
+                                span.textContent = finalText;
+                                ref.node.parentNode.replaceChild(span, ref.node);
+                                outcome.success = true;
+                            } else {
+                                outcome.same = true;
                             }
-                            if (finalText !== ref.node.textContent) {
-                                ref.node.nodeValue = finalText;
-                            }
-                            if (ref.item) gotResultItems.add(ref.item);
                         }
                     }
                 }
 
-                // 标记完成：本轮触发风控且一无所获的条目标记 failed，验证完成后自动重译
-                const blockedRecently = Date.now() - lastMsBlockedAt < 30000;
                 for (const item of listItems) {
-                    item.dataset.msTranslated = (blockedRecently && !gotResultItems.has(item)) ? 'failed' : 'true';
+                    const outcome = outcomes.get(item);
+                    if (!outcome || !outcome.hasTarget) {
+                        item.dataset.msTranslated = 'true';
+                        setMsTranslationStatus(item, null);
+                    } else if (outcome.failed) {
+                        item.dataset.msTranslated = 'failed';
+                        item.removeAttribute('data-javdb-ms-done');
+                        setMsTranslationStatus(item, 'failed',
+                            Date.now() - lastMsBlockedAt < 30000 ? 'Google 风控拦截/请求未完成' : '批量翻译请求失败');
+                    } else if (outcome.success) {
+                        item.dataset.msTranslated = 'true';
+                        item.setAttribute('data-javdb-ms-done', 'true');
+                        setMsTranslationStatus(item, null);
+                    } else if (outcome.same) {
+                        item.dataset.msTranslated = 'true';
+                        item.removeAttribute('data-javdb-ms-done');
+                        setMsTranslationStatus(item, 'same', '引擎返回原文，保留原文');
+                    } else {
+                        item.dataset.msTranslated = 'true';
+                        setMsTranslationStatus(item, null);
+                    }
                 }
             }
 
-            // 详情页仍逐个处理（数量少，且有UI构建开销）
-            for (const el of detailItems) {
-                await msTranslateElement(el);
-            }
-
+            for (const element of detailItems) await msTranslateElement(element);
             observeMsThemes();
-        } catch(e) {
-            console.error('[JavDB 增强助手] 谷歌翻译出错:', e);
+        } catch (error) {
+            console.error('[JavDB 增强助手] 谷歌翻译出错:', error);
+        } finally {
+            scheduleMsStatusRefresh();
+            scheduleMsAutoRetry();
         }
     }
+
+
 
     // 监听 DOM 变化，处理动态加载的内容 - 恢复原版的高频监听实现
     function observeDOMChanges() {
@@ -6388,6 +6571,7 @@
         loadWatched();              // 读取已下载记录
         setupWatchedSync();         // 注册跨标签页同步
         injectStyles();
+        ensureMsStatusStyles();
         setupAutoReloadOn503();     // 503错误页自动重载
         
         // 尽早执行链接重写（在DOMContentLoaded之前）
@@ -6399,6 +6583,8 @@
         if (document.body) {
             const { panel, overlay } = createSettingsPanel();
             createSettingsTrigger(panel, overlay);
+            ensureMsStatusStyles();
+            renderMsTranslationStats();
             
             // 执行初次翻译
             translationStatus.success = runTranslation();
