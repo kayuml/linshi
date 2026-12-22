@@ -1304,6 +1304,7 @@
   
     // ==================== 即时控制面板辅助 ====================
     const PURIFY_ORIGINAL_DISPLAY_ATTR = 'data-javdb-purify-original-display';
+    let instantTranslationGeneration = 0;
     const instantTranslatedElements = new Set();
     const instantTranslatedStates = new WeakMap();
 
@@ -1443,6 +1444,14 @@
 
         document.querySelectorAll('.ms-translated-text[data-ms-original-text]').forEach(span => {
             span.replaceWith(document.createTextNode(span.dataset.msOriginalText || ''));
+        });
+
+        // 清理本轮翻译标记，重新开启汉化时允许再次排队。
+        document.querySelectorAll('[data-ms-translated], [data-ms-protected], [data-javdb-ms-status], [data-javdb-ms-done]').forEach(el => {
+            el.removeAttribute('data-ms-translated');
+            el.removeAttribute('data-ms-protected');
+            el.removeAttribute('data-javdb-ms-done');
+            setMsTranslationStatus(el, null);
         });
     }
 
@@ -2037,6 +2046,7 @@
         };
 
         $('#jip-translation').addEventListener('change',e => {
+            instantTranslationGeneration++;
             config.translation = e.target.checked;
             saveConfig();
             if (config.translation) {
@@ -7094,6 +7104,7 @@
     // ---------- 元素级翻译（分级状态 + 详情页独立处理） ----------
     async function msTranslateElement(element) {
         if (!element || element.dataset.msTranslated === 'true' || element.dataset.msTranslated === 'pending') return;
+        const generation = instantTranslationGeneration;
         element.dataset.msTranslated = 'pending';
         element.dataset.msProtected = 'true';
         setMsTranslationStatus(element, 'pending');
@@ -7138,6 +7149,7 @@
             }
 
             const results = await msTranslateBatch([textToTranslate]);
+            if (!config.translation || generation !== instantTranslationGeneration) return;
             let translated = results[0];
             if (translated === null || translated === undefined || translated === '') {
                 element.dataset.msTranslated = 'failed';
@@ -7153,6 +7165,7 @@
 
             translated = applySeasonPatterns(translated);
             translated = await polishLeftovers(translated);
+            if (!config.translation || generation !== instantTranslationGeneration) return;
             const finalText = carNum ? carNum + ' ' + translated : translated;
             if (isInfoItem) {
                 const subtitleEl = element.querySelector('.section-subtitle');
@@ -7165,6 +7178,7 @@
             element.setAttribute('data-javdb-ms-done', 'true');
             setMsTranslationStatus(element, null);
         } catch (error) {
+            if (!config.translation || generation !== instantTranslationGeneration) return;
             console.error('[JavDB 增强助手] 谷歌翻译元素失败:', error);
             element.dataset.msTranslated = 'failed';
             setMsTranslationStatus(element, 'failed', error && error.message ? error.message : '翻译过程异常');
@@ -7174,6 +7188,7 @@
     // ---------- 入口函数（列表批量翻译 + 状态聚合） ----------
     async function runMsTranslation() {
         if (!config.translation) return;
+        const generation = instantTranslationGeneration;
         try {
             const elements = document.querySelectorAll(MS_TRANSLATE_SELECTORS);
             const pending = Array.from(elements).filter(el =>
@@ -7227,6 +7242,7 @@
                 if (allTexts.length) {
                     listItems.forEach(item => setMsTranslationStatus(item, 'working'));
                     const results = await msTranslateBatch(allTexts);
+                    if (!config.translation || generation !== instantTranslationGeneration) return;
 
                     for (let i = 0; i < results.length; i++) {
                         const ref = allNodeRefs[i];
@@ -7245,6 +7261,7 @@
 
                         translated = applySeasonPatterns(translated);
                         translated = await polishLeftovers(translated);
+                        if (!config.translation || generation !== instantTranslationGeneration) return;
                         if (ref.type === 'title') {
                             const cleanTitle = translated.replace(/\s+/g, ' ').trim();
                             if (cleanTitle && cleanTitle !== ref.original.trim()) {
@@ -7295,8 +7312,12 @@
                 }
             }
 
+            if (!config.translation || generation !== instantTranslationGeneration) return;
             detailItems.forEach(element => setMsTranslationStatus(element, 'pending'));
-            for (const element of detailItems) await msTranslateElement(element);
+            for (const element of detailItems) {
+                if (!config.translation || generation !== instantTranslationGeneration) return;
+                await msTranslateElement(element);
+            }
             observeMsThemes();
         } catch (error) {
             console.error('[JavDB 增强助手] 谷歌翻译出错:', error);
