@@ -37,6 +37,11 @@
         autoClickAge: true,          // 自动关闭年龄验证（默认开启）
         hideBanner: true,            // 自动关闭应用推广横幅（默认开启，键名沿用 hideBanner 以兼容旧配置）
         purifyPage: true,             // 净化页面总开关
+        instantPanelMinimized: false, // 即时面板是否最小化
+        instantPanelMinStyle: 'collapse', // collapse=就地收起，edge=吸附侧边
+        instantPanelPosition: { left: 20, bottom: 20 }, // 即时面板坐标
+        instantPanelEdgeSide: 'right', // 侧边把手方向
+        instantPanelEdgeY: 0.5,        // 侧边把手垂直位置比例
         hideVipItems: false,         // 隐藏会员专属菜单
         hideFooter: false,           // 隐藏页脚导航
         hideFloatButtons: false,     // 隐藏悬浮按钮
@@ -1405,15 +1410,6 @@
             isPurifyFeatureEnabled('hideVipLink')
         );
 
-        if (isPurifyFeatureEnabled('hideBanner')) {
-            if (!document.cookie.includes('hide_app_banner_v2=') &&
-                document.querySelector('aside.app-banner')) {
-                autoClickAppBannerCloseFast();
-            }
-        } else if (autoClickAppBannerCloseFast._timer) {
-            clearInterval(autoClickAppBannerCloseFast._timer);
-            autoClickAppBannerCloseFast._timer = null;
-        }
         setupVipLinkObserver();
     }
 
@@ -1465,6 +1461,7 @@
   
         const settingsConfig = [        
             { key: 'autoClickAge', label: '自动关闭年龄验证', desc: '自动点击"是,我已满18岁"按钮' },                        
+            { key: 'hideBanner', label: '自动关闭应用推广横幅', desc: '自动点击底部APP下载推广横幅的关闭按钮' },
             { key: 'loadActressInfo', label: '加载女优信息', desc: '在详情页显示女优的生日、年龄、身高、体重、三围等信息（来源：日本维基百科）' },
             { key: 'copyButtons', label: '添加复制按钮', desc: '为标题、系列等添加复制按钮' },
             { key: 'fixVipCover', label: '修复会员封面', desc: '将会员专属封面恢复为普通封面' },    
@@ -1872,110 +1869,218 @@
         document.body.appendChild(trigger);
     }  
   
-    // ==================== 即时生效控制面板（参考 linshi3） ====================
+    // ==================== 即时生效控制面板（结构与交互对齐 linshi3） ====================
     function createInstantPanel() {
         if (document.getElementById('javdb-instant-panel')) return;
 
-        const style = document.createElement('style');
-        style.id = 'javdb-instant-panel-style';
-        style.textContent = `
-            #javdb-instant-panel{position:fixed;right:18px;bottom:18px;width:320px;z-index:2147483000;color:#eef5ff;user-select:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-            #javdb-instant-panel .jip-card{overflow:hidden;border-radius:17px;border:1px solid rgba(245,169,184,.32);background:linear-gradient(155deg,rgba(12,22,58,.97),rgba(5,10,30,.985));box-shadow:0 22px 50px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.1);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
-            #javdb-instant-panel .jip-stripe{height:4px;background:linear-gradient(90deg,#5BCEFA 0 20%,#F5A9B8 20% 40%,#fff 40% 60%,#F5A9B8 60% 80%,#5BCEFA 80%)}
-            #javdb-instant-panel .jip-header{display:flex;align-items:center;gap:9px;padding:12px 13px;cursor:move;border-bottom:1px solid rgba(145,190,255,.13)}
-            #javdb-instant-panel .jip-brand{flex:1;min-width:0}
-            #javdb-instant-panel .jip-title{font-size:13px;font-weight:800;letter-spacing:.04em;background:linear-gradient(90deg,#5BCEFA,#fff 55%,#F5A9B8);-webkit-background-clip:text;background-clip:text;color:transparent}
-            #javdb-instant-panel .jip-subtitle{margin-top:2px;color:rgba(220,232,255,.55);font-size:10px}
-            #javdb-instant-panel .jip-head-btn,#javdb-instant-panel .jip-small-btn{border:1px solid rgba(91,206,250,.28);color:#b8e8ff;background:rgba(91,206,250,.09);border-radius:7px;padding:5px 8px;cursor:pointer;font-size:10px;white-space:nowrap}
-            #javdb-instant-panel .jip-content{max-height:min(78vh,760px);overflow:auto;padding:10px 12px 12px;scrollbar-width:thin;scrollbar-color:rgba(91,206,250,.35) transparent}
-            #javdb-instant-panel.is-collapsed .jip-content{display:none}
-            #javdb-instant-panel .jip-row{display:flex;align-items:center;gap:9px;min-height:46px;padding:7px 3px;border-bottom:1px solid rgba(180,205,255,.09)}
-            #javdb-instant-panel .jip-row-main{flex:1;min-width:0}
-            #javdb-instant-panel .jip-label{color:#f1f5ff;font-size:12px;font-weight:750}
-            #javdb-instant-panel .jip-desc{margin-top:3px;color:rgba(207,220,245,.57);font-size:10px;line-height:1.45}
-            #javdb-instant-panel .jip-switch{position:relative;flex:0 0 auto;width:39px;height:22px;display:inline-block}
-            #javdb-instant-panel .jip-switch input{position:absolute;opacity:0;width:1px;height:1px}
-            #javdb-instant-panel .jip-switch i{position:absolute;inset:0;border-radius:99px;cursor:pointer;background:rgba(180,195,220,.22);border:1px solid rgba(255,255,255,.14);transition:background .2s,border-color .2s}
-            #javdb-instant-panel .jip-switch i:after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#aab6ca;transition:transform .2s,background .2s}
-            #javdb-instant-panel .jip-switch input:checked+i{background:linear-gradient(100deg,rgba(91,206,250,.75),rgba(245,169,184,.72));border-color:rgba(175,225,255,.6)}
-            #javdb-instant-panel .jip-switch input:checked+i:after{transform:translateX(17px);background:#fff}
-            #javdb-instant-panel .jip-switch input:focus-visible+i{outline:2px solid #5BCEFA;outline-offset:2px}
-            #javdb-instant-panel .jip-view-title{display:flex;align-items:center;gap:8px;padding:2px 0 9px;color:#dff5ff;font-size:12px;font-weight:800}
-            #javdb-instant-panel .jip-view-title button{border:0;color:#9bdcf8;background:transparent;font-size:12px;cursor:pointer;padding:3px 6px 3px 0}
-            #javdb-instant-panel .jip-purify-item{padding:9px 2px;border-bottom:1px solid rgba(180,205,255,.09)}
-            #javdb-instant-panel .jip-purify-item .jip-row{min-height:0;padding:0;border:0}
-            #javdb-instant-panel .jip-purify-item.is-disabled{opacity:.42}
-            #javdb-instant-panel .jip-dev-options{display:none;margin:8px 0 10px;padding:8px 9px 4px;border:1px solid rgba(91,206,250,.18);border-radius:11px;background:rgba(91,206,250,.045)}
-            #javdb-instant-panel .jip-dev-options.open{display:block}
-            #javdb-instant-panel .jip-url-row{margin:4px 0 10px 36px}
-            #javdb-instant-panel .jip-url-row input{width:100%;box-sizing:border-box;padding:7px 8px;border-radius:6px;border:1px solid rgba(91,206,250,.35);background:rgba(0,0,0,.24);color:#eef5ff;font-size:10px}
-            #javdb-instant-panel .jip-url-row input:disabled{opacity:.45}
-            #javdb-instant-panel .jip-url-row button{width:100%;margin-top:5px;padding:6px;border:0;border-radius:6px;background:linear-gradient(90deg,rgba(91,206,250,.68),rgba(245,169,184,.68));color:#07142d;font-weight:800;font-size:10px;cursor:pointer}
-            #javdb-instant-panel .jip-url-row button:disabled{opacity:.35;cursor:not-allowed}
-            #javdb-instant-panel .jip-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:9px;padding-top:8px;border-top:1px solid rgba(180,205,255,.1)}
-            #javdb-instant-panel .jip-footer button{border:1px solid rgba(91,206,250,.24);background:rgba(91,206,250,.07);color:#b6eaff;border-radius:7px;padding:6px 8px;font-size:10px;cursor:pointer}
-            #javdb-instant-panel .jip-note{color:rgba(207,220,245,.48);font-size:9px;line-height:1.5}
-            #javdb-instant-panel #javdb-ms-st-box{margin-top:10px}
-            #javdb-instant-panel #javdb-ms-st-legend{display:none}
-            #javdb-instant-panel #javdb-ms-st-legend.show{display:block}
-            @media(max-width:600px){#javdb-instant-panel{right:8px;bottom:8px;width:min(320px,calc(100vw - 16px))}}
-        `;
-        document.head.appendChild(style);
+        // 将此处空 SVG 替换为自己的 SVG；点击头部左侧图标可进入关于界面。
+        const JAVDB_PANEL_LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"></svg>';
+        const panelStyle = document.createElement('style');
+        panelStyle.id = 'javdb-instant-panel-style';
+        panelStyle.textContent = [
+            '#javdb-instant-panel{position:fixed;z-index:999999;left:20px;bottom:20px;width:300px;user-select:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}',
+            '#javdb-instant-panel #ht-card{border-radius:20px;overflow:hidden;border:1.5px solid rgba(245,169,184,.30);box-shadow:0 28px 56px rgba(0,0,0,.60),0 0 0 1px rgba(255,255,255,.07),inset 0 1px 0 rgba(255,255,255,.12);background:linear-gradient(160deg,rgba(12,22,58,.97),rgba(5,10,30,.98));backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);}',
+            '#javdb-instant-panel #ht-trans-stripe{height:5px;background:linear-gradient(90deg,#5BCEFA 0%,#5BCEFA 20%,#F5A9B8 20%,#F5A9B8 40%,#fff 40%,#fff 60%,#F5A9B8 60%,#F5A9B8 80%,#5BCEFA 80%,#5BCEFA 100%);opacity:.92;}',
+            '#javdb-instant-panel #ht-header{cursor:move;padding:14px 16px 13px;display:flex;align-items:center;gap:11px;border-bottom:1px solid rgba(245,169,184,.18);background:linear-gradient(135deg,rgba(91,206,250,.22),rgba(245,169,184,.18) 55%,rgba(255,255,255,.08));}',
+            '#javdb-instant-panel #ht-logo{flex-shrink:0;width:38px;height:38px;border-radius:10px;overflow:hidden;background:#fff;border:1.5px solid rgba(245,169,184,.40);box-shadow:0 2px 10px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;transition:box-shadow .2s,border-color .2s;}',
+            '#javdb-instant-panel #ht-logo:hover{border-color:rgba(91,206,250,.60);box-shadow:0 2px 14px rgba(91,206,250,.35);}',
+            '#javdb-instant-panel #ht-logo svg,#javdb-instant-panel #ht-logo img{width:100%;height:100%;display:block;object-fit:cover;}',
+            '#javdb-instant-panel #ht-title-wrap{flex:1;min-width:0;}',
+            '#javdb-instant-panel #ht-title{font-size:13px;font-weight:800;background:linear-gradient(90deg,#5BCEFA,#c8e8ff 40%,#F5A9B8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;letter-spacing:.02em;line-height:1.2;white-space:nowrap;}',
+            '#javdb-instant-panel #ht-subtitle{font-size:10px;color:rgba(245,169,184,.50);line-height:1.3;margin-top:2px;letter-spacing:.03em;}',
+            '#javdb-instant-panel #ht-minimize-btn{flex-shrink:0;width:24px;height:24px;border-radius:50%;background:rgba(91,206,250,.10);border:1.5px solid rgba(91,206,250,.28);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:11px;line-height:1;color:rgba(91,206,250,.70);transition:background .2s,color .2s,border-color .2s,box-shadow .2s;margin-right:2px;}',
+            '#javdb-instant-panel #ht-minimize-btn:hover{background:rgba(91,206,250,.28);border-color:rgba(91,206,250,.70);color:#fff;box-shadow:0 0 10px rgba(91,206,250,.45);}',
+            '#javdb-instant-panel #ht-grip{flex-shrink:0;display:grid;grid-template-columns:repeat(2,4px);gap:3px;opacity:.28;}',
+            '#javdb-instant-panel #ht-grip span{display:block;width:3px;height:3px;border-radius:50%;background:rgba(245,169,184,.80);}',
+            '#javdb-instant-panel #ht-collapsible{overflow:hidden;transition:max-height .32s cubic-bezier(.4,0,.2,1),opacity .28s cubic-bezier(.4,0,.2,1);max-height:760px;opacity:1;}',
+            '#javdb-instant-panel #ht-collapsible.minimized{max-height:0;opacity:0;}',
+            '#javdb-instant-panel #ht-body{padding:11px 13px;max-height:calc(100vh - 150px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(91,206,250,.30) transparent;}',
+            '#javdb-instant-panel .ht-row{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:13px;margin-bottom:5px;transition:background .2s;cursor:default;}',
+            '#javdb-instant-panel .ht-row:last-child{margin-bottom:0;}',
+            '#javdb-instant-panel .ht-row:hover{background:rgba(91,206,250,.06);}',
+            '#javdb-instant-panel .ht-icon{flex-shrink:0;width:32px;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:15px;transition:background .25s;}',
+            '#javdb-instant-panel .ht-icon-on-t{background:linear-gradient(135deg,rgba(91,206,250,.30),rgba(91,206,250,.12));}',
+            '#javdb-instant-panel .ht-icon-off-t{background:rgba(255,255,255,.07);}',
+            '#javdb-instant-panel .ht-icon-on-h{background:linear-gradient(135deg,rgba(245,169,184,.30),rgba(245,169,184,.12));}',
+            '#javdb-instant-panel .ht-icon-off-h{background:rgba(255,255,255,.07);}',
+            '#javdb-instant-panel .ht-label-wrap{flex:1;min-width:0;}',
+            '#javdb-instant-panel .ht-label{font-size:13px;font-weight:700;line-height:1.2;transition:color .25s;}',
+            '#javdb-instant-panel .ht-label-on{color:rgba(255,255,255,.93);}',
+            '#javdb-instant-panel .ht-label-off{color:rgba(255,255,255,.30);}',
+            '#javdb-instant-panel .ht-desc{font-size:10.5px;color:rgba(245,169,184,.38);line-height:1.3;margin-top:1px;}',
+            '#javdb-instant-panel .ht-toggle{flex-shrink:0;position:relative;width:44px;height:25px;cursor:pointer;}',
+            '#javdb-instant-panel .ht-toggle input{opacity:0;width:0;height:0;position:absolute;}',
+            '#javdb-instant-panel .ht-slider{position:absolute;inset:0;border-radius:999px;transition:background .3s,box-shadow .3s;}',
+            '#javdb-instant-panel .ht-slider-on-t{background:linear-gradient(90deg,#5BCEFA,#a8d8f0);box-shadow:0 0 12px rgba(91,206,250,.55);}',
+            '#javdb-instant-panel .ht-slider-on-h{background:linear-gradient(90deg,#F5A9B8,#f0c0cc);box-shadow:0 0 12px rgba(245,169,184,.55);}',
+            '#javdb-instant-panel .ht-slider-off{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.14);}',
+            '#javdb-instant-panel .ht-thumb{position:absolute;top:3.5px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.40);transition:left .25s cubic-bezier(.34,1.56,.64,1);}',
+            '#javdb-instant-panel .ht-thumb-on{left:22px;}',
+            '#javdb-instant-panel .ht-thumb-off{left:3px;}',
+            '#javdb-instant-panel .ht-dev-switch{display:block;flex-shrink:0;position:relative;width:44px;height:25px;margin:0;padding:0;border:0;border-radius:999px;background:transparent;appearance:none;-webkit-appearance:none;cursor:pointer;}',
+            '#javdb-instant-panel .ht-dev-switch:focus-visible{outline:2px solid rgba(91,206,250,.85);outline-offset:3px;}',
+            '#javdb-instant-panel .ht-dev-switch .ht-slider{display:block;}',
+            '#javdb-instant-panel #ht-footer{margin:2px 13px 13px;padding:8px 13px;border-radius:11px;background:linear-gradient(135deg,rgba(91,206,250,.06),rgba(245,169,184,.06));border:1px solid rgba(245,169,184,.12);display:flex;align-items:center;justify-content:space-between;}',
+            '#javdb-instant-panel #ht-status{display:flex;align-items:center;gap:7px;font-size:10.5px;color:rgba(255,255,255,.42);}',
+            '#javdb-instant-panel #ht-dot{width:7px;height:7px;border-radius:50%;transition:background .3s,box-shadow .3s;}',
+            '#javdb-instant-panel #ht-dot.active{background:#5BCEFA;box-shadow:0 0 8px rgba(91,206,250,.90);animation:ht-pulse 2s infinite;}',
+            '#javdb-instant-panel #ht-dot.inactive{background:rgba(255,255,255,.18);}',
+            '@keyframes ht-pulse{0%,100%{opacity:1;}50%{opacity:.35;}}',
+            '#javdb-instant-panel #ht-hint{font-size:10px;color:rgba(245,169,184,.30);}',
+            '#javdb-instant-panel #ht-about{display:none;padding:28px 20px 20px;text-align:center;height:100%;box-sizing:border-box;}',
+            '#javdb-instant-panel #ht-about.visible{display:flex;flex-direction:column;align-items:center;justify-content:center;}',
+            '#javdb-instant-panel #ht-about-logo{width:56px;height:56px;border-radius:14px;overflow:hidden;background:#fff;border:1.5px solid rgba(245,169,184,.45);margin-bottom:14px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 18px rgba(91,206,250,.25),0 4px 14px rgba(0,0,0,.30);}',
+            '#javdb-instant-panel #ht-about-logo svg,#javdb-instant-panel #ht-about-logo img{width:100%;height:100%;object-fit:cover;}',
+            '#javdb-instant-panel #ht-about-name{font-size:15px;font-weight:800;background:linear-gradient(90deg,#5BCEFA,#c8e8ff 40%,#F5A9B8);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;line-height:1.3;margin-bottom:3px;}',
+            '#javdb-instant-panel #ht-about-ver{font-size:10px;color:rgba(245,169,184,.45);letter-spacing:.04em;margin-bottom:16px;}',
+            '#javdb-instant-panel .ht-about-divider{width:60%;height:1px;background:linear-gradient(90deg,transparent,rgba(245,169,184,.25),transparent);margin-bottom:16px;}',
+            '#javdb-instant-panel #ht-about-author{font-size:12px;font-weight:700;color:rgba(255,255,255,.80);margin-bottom:16px;letter-spacing:.02em;}',
+            '#javdb-instant-panel #ht-about-back{margin-top:18px;font-size:10px;color:rgba(255,255,255,.25);cursor:pointer;transition:color .2s;letter-spacing:.03em;}',
+            '#javdb-instant-panel #ht-about-back:hover{color:rgba(245,169,184,.70);}',
+            '#javdb-instant-panel .ht-action-btn{flex-shrink:0;color:#5BCEFA;border:1px solid rgba(91,206,250,.55);background:linear-gradient(180deg,rgba(91,206,250,.32),rgba(91,206,250,.12));box-shadow:inset 0 1px 0 rgba(255,255,255,.18);padding:5px 12px;font-size:11px;font-weight:800;line-height:1;border-radius:9px;cursor:pointer;letter-spacing:.02em;transition:transform .18s,box-shadow .18s,background .18s,color .18s,filter .18s;}',
+            '#javdb-instant-panel .ht-action-btn:hover{color:#fff;transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 5px 16px rgba(91,206,250,.34);}',
+            '#javdb-instant-panel .jip-purify-item{padding:9px 2px;border-bottom:1px solid rgba(180,205,255,.09);}',
+            '#javdb-instant-panel .jip-purify-item .ht-row{min-height:0;padding:0;border:0;}',
+            '#javdb-instant-panel .jip-purify-item.is-disabled{opacity:.42;}',
+            '#javdb-instant-panel .jip-note{color:rgba(207,220,245,.48);font-size:9px;line-height:1.5;margin-bottom:7px;}',
+            '#javdb-instant-panel .jip-view-title{display:flex;align-items:center;gap:8px;padding:2px 0 9px;color:#dff5ff;font-size:12px;font-weight:800;}',
+            '#javdb-instant-panel .jip-view-title button{border:0;color:#9bdcf8;background:transparent;font-size:12px;cursor:pointer;padding:3px 6px 3px 0;}',
+            '#javdb-instant-panel .jip-dev-options{display:none;width:100%;box-sizing:border-box;margin-top:10px;padding:10px 6px 4px;border-top:1px solid rgba(91,206,250,.2);}',
+            '#javdb-instant-panel .jip-dev-options.open{display:block;}',
+            '#javdb-instant-panel .jip-dev-options .ht-row{padding:8px 0;}',
+            '#javdb-instant-panel .jip-dev-options .ht-icon{font-size:16px;background:rgba(91,206,250,.2);color:#5BCEFA;}',
+            '#javdb-instant-panel .jip-dev-options .ht-label-wrap{margin-left:8px;}',
+            '#javdb-instant-panel .jip-url-row{opacity:.5;pointer-events:none;margin-bottom:10px;padding-left:34px;}',
+            '#javdb-instant-panel .jip-url-row.enabled{opacity:1;pointer-events:auto;}',
+            '#javdb-instant-panel .jip-url-row input{width:100%;box-sizing:border-box;padding:6px;border-radius:4px;border:1px solid #5BCEFA;background:rgba(0,0,0,.3);color:#fff;font-size:12px;}',
+            '#javdb-instant-panel .jip-url-row button{margin-top:5px;width:100%;padding:6px;border-radius:4px;border:0;background:#999;color:#444;font-weight:bold;cursor:not-allowed;}',
+            '#javdb-instant-panel .jip-url-row button:enabled{background:#5BCEFA;color:#000;cursor:pointer;}',
+            '#javdb-instant-panel #ht-st-box{position:relative;margin-top:10px;padding:11px 11px 12px;border-radius:14px;overflow:hidden;background:radial-gradient(120% 90% at 8% -10%,rgba(91,206,250,.20),transparent 60%),radial-gradient(110% 90% at 100% 0%,rgba(245,169,184,.18),transparent 62%),linear-gradient(168deg,#0C1533 0%,#080E24 62%,#0A1130 100%);border:1px solid rgba(150,196,255,.16);box-shadow:0 10px 26px rgba(3,6,20,.55),inset 0 1px 0 rgba(255,255,255,.10),inset 0 -14px 26px rgba(91,206,250,.05);}',
+            '#javdb-instant-panel #ht-st-head{position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;}',
+            '#javdb-instant-panel #ht-st-head .ht-st-h{font-size:11px;font-weight:800;letter-spacing:.06em;background:linear-gradient(90deg,#5BCEFA,#fff 55%,#F5A9B8);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}',
+            '#javdb-instant-panel .ht-st-tools{display:flex;gap:5px;flex-shrink:0;}',
+            '#javdb-instant-panel .ht-st-pill{font-size:9.5px;font-weight:700;line-height:1;padding:4px 8px;border-radius:999px;cursor:pointer;color:#9BDCFA;background:linear-gradient(180deg,rgba(91,206,250,.20),rgba(91,206,250,.07));border:1px solid rgba(91,206,250,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);transition:color .18s,background .18s,border-color .18s,transform .18s;}',
+            '#javdb-instant-panel .ht-st-pill:hover{color:#fff;border-color:rgba(91,206,250,.75);transform:translateY(-1px);}',
+            '#javdb-instant-panel .ht-st-pill.on{color:#08122C;background:linear-gradient(180deg,#8FDCFF,#5BCEFA);border-color:#8FDCFF;}',
+            '#javdb-instant-panel #ht-st-bar{position:relative;height:5px;border-radius:999px;margin-bottom:9px;overflow:hidden;background:rgba(255,255,255,.07);box-shadow:inset 0 1px 2px rgba(0,0,0,.45);}',
+            '#javdb-instant-panel #ht-st-bar-fill{display:block;height:100%;width:0;border-radius:999px;background:linear-gradient(90deg,#5BCEFA,#fff 52%,#F5A9B8);box-shadow:0 0 10px rgba(91,206,250,.55);transition:width .45s cubic-bezier(.4,0,.2,1);}',
+            '#javdb-instant-panel #ht-st-bar.busy:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:ht-st-sheen 1.5s linear infinite;}',
+            '@keyframes ht-st-sheen{0%{transform:translateX(-100%);}100%{transform:translateX(100%);}}',
+            '@keyframes ht-st-spin{to{transform:rotate(360deg);}}',
+            '#javdb-instant-panel #ht-st-chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;align-items:stretch;}',
+            '#javdb-instant-panel .ht-chip{height:40px;min-width:0;box-sizing:border-box;margin:0;padding:0;float:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border-radius:10px;line-height:1;cursor:default;background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.02));border:1px solid rgba(255,255,255,.10);box-shadow:inset 0 1px 0 rgba(255,255,255,.12);transition:transform .2s,box-shadow .2s,border-color .2s,background .2s;}',
+            '#javdb-instant-panel .ht-chip:hover{transform:translateY(-2px);}',
+            '#javdb-instant-panel .ht-chip i{font-style:normal;font-size:9px;line-height:1;width:auto;font-family:inherit;font-variant-emoji:text;opacity:.85;}',
+            '#javdb-instant-panel .ht-chip b{font-size:13px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:.01em;}',
+            '#javdb-instant-panel .ht-chip-done{color:#D6EEFF;border-color:rgba(91,206,250,.42);background:linear-gradient(180deg,rgba(91,206,250,.26),rgba(245,169,184,.16));box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 3px 12px rgba(91,206,250,.16);}',
+            '#javdb-instant-panel .ht-chip-work{color:rgba(214,238,255,.55);}',
+            '#javdb-instant-panel .ht-chip-work.busy{color:#8FDCFF;border-color:rgba(91,206,250,.70);box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 0 14px rgba(91,206,250,.35);}',
+            '#javdb-instant-panel .ht-chip-work.busy i{display:inline-block;animation:ht-st-spin .9s linear infinite;}',
+            '#javdb-instant-panel .ht-chip-fail{color:rgba(255,196,206,.55);}',
+            '#javdb-instant-panel .ht-chip-fail.alert{color:#FFB3C0;border-color:rgba(255,107,129,.72);background:linear-gradient(180deg,rgba(255,107,129,.30),rgba(255,107,129,.10));box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 14px rgba(255,107,129,.32);}',
+            '#javdb-instant-panel .ht-chip-same{color:rgba(255,255,255,.48);}',
+            '#javdb-instant-panel #ht-st-actions{display:grid;grid-template-columns:1fr;gap:6px;margin-top:8px;}',
+            '#javdb-instant-panel #ht-st-actions button{height:32px;margin:0;padding:0 6px;float:none;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font-family:inherit;font-size:10.5px;font-weight:800;line-height:1;border-radius:9px;cursor:pointer;letter-spacing:.02em;transition:transform .18s,box-shadow .18s,background .18s,color .18s,filter .18s;}',
+            '#javdb-instant-panel #ht-retry-btn{color:#FFC2CC;border:1px solid rgba(255,107,129,.55);background:linear-gradient(180deg,rgba(255,107,129,.32),rgba(255,107,129,.12));box-shadow:inset 0 1px 0 rgba(255,255,255,.18);}',
+            '#javdb-instant-panel #ht-retry-btn:hover:not(:disabled){color:#fff;transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 5px 16px rgba(255,107,129,.34);}',
+            '#javdb-instant-panel #ht-retry-btn:disabled,#javdb-instant-panel #ht-retry-btn.disabled{opacity:.34;filter:grayscale(1);cursor:not-allowed;transform:none;box-shadow:none;}',
+            '#javdb-instant-panel #ht-st-legend{display:none;margin-top:9px;padding-top:8px;border-top:1px solid rgba(150,196,255,.16);}',
+            '#javdb-instant-panel #ht-st-legend.show{display:block;}',
+            '#javdb-instant-panel .ht-lg-row{display:flex;align-items:center;gap:8px;font-size:10px;color:rgba(255,255,255,.55);line-height:1.85;}',
+            '#javdb-instant-panel .ht-lg-demo{flex-shrink:0;width:36px;text-align:center;font-size:10px;font-weight:800;}',
+            '#javdb-instant-panel .ht-lg-done{background:linear-gradient(90deg,#5BCEFA,#fff 52%,#F5A9B8);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}',
+            '#javdb-instant-panel .ht-lg-work{color:#8FDCFA;text-decoration:underline wavy rgba(91,206,250,.85);}',
+            '#javdb-instant-panel .ht-lg-pending{color:rgba(91,206,250,.70);text-decoration:underline dotted rgba(91,206,250,.55);}',
+            '#javdb-instant-panel .ht-lg-fail{color:#FF8E9E;text-decoration:underline wavy rgba(255,107,129,.90);}',
+            '#javdb-instant-panel .ht-lg-same{color:rgba(255,255,255,.48);text-decoration:underline dotted rgba(255,255,255,.38);}',
+            '#javdb-instant-panel #ht-min-cluster{display:flex;align-items:center;gap:2px;padding:2px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(150,196,255,.16);flex-shrink:0;transition:border-color .2s;}',
+            '#javdb-instant-panel #ht-min-cluster:hover{border-color:rgba(91,206,250,.40);}',
+            '#javdb-instant-panel #ht-min-cluster #ht-minimize-btn{width:22px;height:22px;margin:0;border:0;background:transparent;box-shadow:none;font-size:10px;color:rgba(91,206,250,.85);}',
+            '#javdb-instant-panel #ht-min-cluster #ht-minimize-btn:hover{background:rgba(91,206,250,.22);color:#fff;box-shadow:none;}',
+            '#javdb-instant-panel #ht-edge-btn{width:22px;height:22px;border:0;border-radius:50%;background:transparent;display:flex;align-items:center;justify-content:center;cursor:pointer;color:rgba(245,169,184,.85);transition:background .2s,color .2s;padding:0;}',
+            '#javdb-instant-panel #ht-edge-btn:hover{background:rgba(245,169,184,.22);color:#fff;}',
+            '#javdb-instant-panel #ht-edge-btn svg{width:12px;height:12px;display:block;}',
+            '#javdb-instant-panel.ht-docked{opacity:0;visibility:hidden;pointer-events:none;}',
+            '#ht-edge-tab{--ht-w:22px;--ht-w-on:30px;--ht-h:80px;position:fixed;z-index:1000000;top:50%;width:var(--ht-w);height:var(--ht-h);box-sizing:border-box;display:none;flex-direction:column;align-items:center;justify-content:center;gap:9px;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;-webkit-tap-highlight-color:transparent;background:radial-gradient(120% 60% at 50% 0%,rgba(91,206,250,.16),transparent 70%),radial-gradient(120% 60% at 50% 100%,rgba(245,169,184,.16),transparent 70%),linear-gradient(180deg,rgba(16,28,68,.94),rgba(6,11,32,.96));border:1px solid rgba(160,205,255,.26);box-shadow:0 10px 26px rgba(0,0,0,.48),0 0 0 1px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.10),inset 0 -1px 0 rgba(255,255,255,.04);backdrop-filter:blur(14px) saturate(140%);-webkit-backdrop-filter:blur(14px) saturate(140%);transition:width .26s cubic-bezier(.2,.9,.25,1),box-shadow .26s,border-color .26s;}',
+            '#ht-edge-tab.show{display:flex;}#ht-edge-tab.side-right{right:0;left:auto;border-radius:16px 0 0 16px;border-right:0;}#ht-edge-tab.side-left{left:0;right:auto;border-radius:0 16px 16px 0;border-left:0;}',
+            '#ht-edge-tab .ht-et-flag{position:absolute;top:0;bottom:0;width:3px;border-radius:3px;pointer-events:none;background:linear-gradient(180deg,#5BCEFA 0,#5BCEFA 20%,#F5A9B8 20%,#F5A9B8 40%,#fff 40%,#fff 60%,#F5A9B8 60%,#F5A9B8 80%,#5BCEFA 80%,#5BCEFA 100%);opacity:.9;transition:width .26s cubic-bezier(.2,.9,.25,1),opacity .2s;}#ht-edge-tab.side-right .ht-et-flag{right:0;}#ht-edge-tab.side-left .ht-et-flag{left:0;}',
+            '#ht-edge-tab .ht-et-chev{width:16px;height:16px;display:block;flex-shrink:0;color:#A9DEFF;filter:drop-shadow(0 0 6px rgba(91,206,250,.55));transition:translate .26s cubic-bezier(.2,.9,.25,1),color .2s,filter .2s;}#ht-edge-tab.side-left .ht-et-chev{transform:scaleX(-1);}',
+            '#ht-edge-tab .ht-et-grip{display:flex;flex-direction:column;gap:3px;pointer-events:none;transition:opacity .2s;}#ht-edge-tab .ht-et-grip i{display:block;width:3px;height:3px;border-radius:50%;background:rgba(214,238,255,.50);}#ht-edge-tab .ht-et-grip i:first-child{background:rgba(91,206,250,.85);}#ht-edge-tab .ht-et-grip i:last-child{background:rgba(245,169,184,.90);}',
+            '#ht-edge-tab.show .ht-et-grip i{animation:ht-et-dot 2.6s ease-in-out infinite;}#ht-edge-tab.show .ht-et-grip i:nth-child(2){animation-delay:.25s;}#ht-edge-tab.show .ht-et-grip i:nth-child(3){animation-delay:.5s;}@keyframes ht-et-dot{0%,100%{opacity:.45;transform:scale(.85);}50%{opacity:1;transform:scale(1.15);}}',
+            '#ht-edge-tab:hover,#ht-edge-tab:focus-visible,#ht-edge-tab.dragging{width:var(--ht-w-on);border-color:rgba(91,206,250,.62);box-shadow:0 14px 34px rgba(0,0,0,.55),0 0 26px rgba(91,206,250,.38),0 0 12px rgba(245,169,184,.22),inset 0 1px 0 rgba(255,255,255,.16);}',
+            '#ht-edge-tab:hover .ht-et-flag,#ht-edge-tab:focus-visible .ht-et-flag,#ht-edge-tab.dragging .ht-et-flag{width:4px;opacity:1;}#ht-edge-tab:hover .ht-et-chev,#ht-edge-tab:focus-visible .ht-et-chev{color:#fff;filter:drop-shadow(0 0 8px rgba(255,255,255,.7));}',
+            '#ht-edge-tab.side-right:hover .ht-et-chev,#ht-edge-tab.side-right:focus-visible .ht-et-chev{translate:-2px 0;}#ht-edge-tab.side-left:hover .ht-et-chev,#ht-edge-tab.side-left:focus-visible .ht-et-chev{translate:2px 0;}',
+            '#ht-edge-tab:active,#ht-edge-tab.dragging{cursor:grabbing;}#ht-edge-tab:focus-visible{outline:2px solid rgba(91,206,250,.75);outline-offset:2px;}',
+            '#ht-edge-tab .ht-et-tip{position:absolute;top:50%;padding:6px 12px;border-radius:999px;z-index:1;background:linear-gradient(90deg,#5BCEFA,#fff 50%,#F5A9B8);border:1px solid rgba(255,255,255,.70);color:#0A122B;font-size:11px;font-weight:800;letter-spacing:.05em;white-space:nowrap;pointer-events:none;opacity:0;box-shadow:0 8px 20px rgba(0,0,0,.5),0 0 14px rgba(91,206,250,.45),0 0 14px rgba(245,169,184,.35);transition:opacity .18s,transform .2s;}',
+            '#ht-edge-tab.side-right .ht-et-tip{right:calc(100% + 10px);left:auto;transform:translate(6px,-50%);}#ht-edge-tab.side-left .ht-et-tip{left:calc(100% + 10px);right:auto;transform:translate(-6px,-50%);}',
+            '#ht-edge-tab:hover .ht-et-tip,#ht-edge-tab:focus-visible .ht-et-tip{opacity:1;transform:translate(0,-50%);}#ht-edge-tab.dragging .ht-et-tip{opacity:0;}',
+            '#ht-edge-tab.enter.side-right{animation:ht-et-in-r .42s cubic-bezier(.2,.9,.25,1);}#ht-edge-tab.enter.side-left{animation:ht-et-in-l .42s cubic-bezier(.2,.9,.25,1);}@keyframes ht-et-in-r{from{transform:translateX(100%);opacity:0;}to{transform:none;opacity:1;}}@keyframes ht-et-in-l{from{transform:translateX(-100%);opacity:0;}to{transform:none;opacity:1;}}',
+            '@media(prefers-reduced-motion:reduce){#ht-edge-tab,#ht-edge-tab *{animation:none!important;transition:none!important;}}',
+            '@media(max-width:991.98px){#javdb-instant-panel{width:min(300px,calc(100vw - 24px));}#javdb-instant-panel #ht-body{max-height:calc(100vh - 150px);overflow-y:auto;-webkit-overflow-scrolling:touch;}#ht-edge-tab{--ht-w:28px;--ht-w-on:34px;--ht-h:92px;}#ht-edge-tab .ht-et-chev{width:18px;height:18px;}#ht-edge-tab .ht-et-tip{display:none;}}'
+        ].join('\n');
+        document.head.appendChild(panelStyle);
 
         const panel = document.createElement('div');
         panel.id = 'javdb-instant-panel';
-        panel.innerHTML = `
-            <div class="jip-card">
-                <div class="jip-stripe"></div>
-                <div class="jip-header" id="jip-drag-handle">
-                    <div style="font-size:19px;">🌐</div>
-                    <div class="jip-brand"><div class="jip-title">JavDB 增强助手</div><div class="jip-subtitle">即时生效控制面板</div></div>
-                    <button class="jip-head-btn" id="jip-minimize" type="button">收起</button>
-                </div>
-                <div class="jip-content" id="jip-content">
-                    <div id="jip-main-view">
-                        <div class="jip-row"><div class="jip-row-main"><div class="jip-label">页面简中汉化</div><div class="jip-desc">即时开启或关闭简体中文映射与 Google 翻译。</div></div><label class="jip-switch"><input id="jip-translation" type="checkbox"><i></i></label></div>
-                        <div class="jip-row"><div class="jip-row-main"><div class="jip-label">净化页面</div><div class="jip-desc" id="jip-purify-desc">统一控制隐藏与推广清理功能。</div></div><button id="jip-purify-details" class="jip-small-btn" type="button">详细设置 ›</button><label class="jip-switch"><input id="jip-purify" type="checkbox"><i></i></label></div>
-                        <div class="jip-row"><div class="jip-row-main"><div class="jip-label">显示翻译状态标记</div><div class="jip-desc">显示排队、翻译中、失败及引擎拒译标记。</div></div><label class="jip-switch"><input id="jip-status-marks" type="checkbox"><i></i></label></div>
-                        <div class="jip-row"><div class="jip-row-main"><div class="jip-label">开发者模式</div><div class="jip-desc" id="jip-dev-desc">高级词库、远程净化规则与封面隐私保护。</div></div><label class="jip-switch"><input id="jip-dev-mode" type="checkbox"><i></i></label></div>
-                        <div class="jip-dev-options" id="jip-dev-options">
-                            <div class="jip-row"><div class="jip-row-main"><div class="jip-label">使用网络词库</div><div class="jip-desc">启用后使用 TXT/JSON 词库替代内置本地映射。</div></div><label class="jip-switch"><input id="jip-dev-net-dict" type="checkbox"><i></i></label></div>
-                            <div class="jip-url-row"><input id="jip-dev-net-dict-url" type="text" placeholder="请输入网络词库 TXT/JSON URL"><button id="jip-dev-net-dict-load" type="button">加载网络词库</button></div>
-                            <div class="jip-row"><div class="jip-row-main"><div class="jip-label">使用网络净化规则</div><div class="jip-desc">从 TXT/JSON 载入 CSS 选择器并隐藏匹配元素。</div></div><label class="jip-switch"><input id="jip-dev-net-hide" type="checkbox"><i></i></label></div>
-                            <div class="jip-url-row"><input id="jip-dev-net-hide-url" type="text" placeholder="请输入网络净化规则 TXT/JSON URL"><button id="jip-dev-net-hide-load" type="button">加载网络净化规则</button></div>
-                            <div class="jip-row"><div class="jip-row-main"><div class="jip-label">封面模糊处理</div><div class="jip-desc">模糊影片封面，鼠标悬停时恢复清晰。</div></div><label class="jip-switch"><input id="jip-dev-blur" type="checkbox"><i></i></label></div>
-                        </div>
-                        <div id="javdb-ms-st-box" class="javdb-ms-st-box">
-                            <div class="javdb-ms-st-head"><span class="javdb-ms-st-title">Google 翻译状态总览</span><button id="javdb-ms-legend-btn" class="javdb-ms-st-btn" type="button">图例</button></div>
-                            <div class="javdb-ms-st-bar"><i id="javdb-ms-st-fill" class="javdb-ms-st-bar-fill"></i></div>
-                            <div class="javdb-ms-st-chips">
-                                <div class="javdb-ms-st-chip done">✓ 已翻译<b id="javdb-ms-num-done">0</b></div>
-                                <div class="javdb-ms-st-chip busy">◌ 排队/翻译中<b><span id="javdb-ms-num-pending">0</span>/<span id="javdb-ms-num-working">0</span></b></div>
-                                <div class="javdb-ms-st-chip fail">⚠ 失败<b id="javdb-ms-num-failed">0</b></div>
-                                <div class="javdb-ms-st-chip same">⊘ 拒译<b id="javdb-ms-num-same">0</b></div>
-                            </div>
-                            <div class="javdb-ms-st-actions"><button id="javdb-ms-retry-failed" type="button" disabled>一键重试失败项</button></div>
-                            <div id="javdb-ms-st-legend" class="javdb-ms-st-legend">
-                                <div><strong>蓝粉白渐变</strong>翻译完成</div><div><strong>淡蓝点线</strong>排队中</div>
-                                <div><strong>蓝色波浪</strong>正在翻译</div><div><strong>玫红警示</strong>翻译失败，可重试</div>
-                                <div><strong>灰色 ⊘</strong>引擎返回原文，按拒译/无需翻译处理</div>
-                            </div>
-                        </div>
-                        <div class="jip-footer"><span class="jip-note">设置变更会自动保存</span><button id="jip-open-settings" type="button">全部设置</button></div>
-                    </div>
-                    <div id="jip-purify-view" style="display:none">
-                        <div class="jip-view-title"><button id="jip-purify-back" type="button">← 返回</button><span>净化页面 · 详细设置</span></div>
-                        <div class="jip-note">保留各项独立开关与原有说明；关闭「净化页面」总开关时，子项设置保留但暂不生效。</div>
-                        <div id="jip-purify-options"></div>
-                    </div>
-                </div>
-            </div>
-        `;
+        const version = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version)
+            ? GM_info.script.version : '2026.12.03-version23.0';
+        panel.innerHTML =
+            '<div id="ht-card"><div id="ht-trans-stripe"></div>' +
+                '<div id="ht-header">' +
+                    '<div id="ht-logo" title="关于">' + JAVDB_PANEL_LOGO_SVG + '</div>' +
+                    '<div id="ht-title-wrap"><div id="ht-title">JavDB 增强助手</div><div id="ht-subtitle">' + version + '</div></div>' +
+                    '<div id="ht-minimize-btn" title="最小化面板">▼</div>' +
+                    '<div id="ht-grip"><span></span><span></span><span></span><span></span><span></span><span></span></div>' +
+                '</div>' +
+                '<div id="ht-collapsible">' +
+                    '<div id="ht-about">' +
+                        '<div id="ht-about-logo">' + JAVDB_PANEL_LOGO_SVG + '</div>' +
+                        '<div id="ht-about-name">JavDB 增强助手</div><div id="ht-about-ver">' + version + '</div>' +
+                        '<div class="ht-about-divider"></div><div id="ht-about-author">作者：admin</div><div class="ht-about-divider"></div>' +
+                        '<div class="ht-row" id="ht-row-dev" style="width:100%;margin-top:10px;padding:10px 0;">' +
+                            '<div id="ht-icon-d" class="ht-icon ht-icon-on-t" style="margin-right:10px;">🛠️</div>' +
+                            '<div class="ht-label-wrap" style="flex:1;text-align:left;"><div id="ht-label-d" class="ht-label ht-label-on">开发者模式</div><div id="ht-dev-desc" class="ht-desc">高级调试与隐私保护</div></div>' +
+                            '<button id="ht-dev-mode" class="ht-toggle ht-dev-switch" type="button" role="switch" aria-checked="false" aria-label="开发者模式"><div id="ht-slider-d" class="ht-slider ht-slider-off"><div id="ht-thumb-d" class="ht-thumb ht-thumb-off"></div></div></button>' +
+                        '</div><div id="ht-about-back">← 返回设置</div>' +
+                    '</div>' +
+                    '<div id="ht-body"><div id="jip-main-view">' +
+                        '<div class="ht-row"><div id="ht-icon-t" class="ht-icon ht-icon-on-t">🌐</div><div class="ht-label-wrap"><div id="ht-label-t" class="ht-label ht-label-on">页面简中汉化</div><div class="ht-desc">中英文即时切换</div></div><label class="ht-toggle"><input id="ht-translate" type="checkbox"><div id="ht-slider-t" class="ht-slider"><div id="ht-thumb-t" class="ht-thumb"></div></div></label></div>' +
+                        '<div class="ht-row"><div id="ht-icon-p" class="ht-icon ht-icon-on-h">🧹</div><div class="ht-label-wrap"><div id="ht-label-p" class="ht-label ht-label-on">净化页面</div><div id="ht-purify-desc" class="ht-desc">隐藏广告推广区块</div></div><button id="jip-purify-details" class="ht-action-btn" type="button">详细设置</button><label class="ht-toggle"><input id="ht-purify" type="checkbox"><div id="ht-slider-p" class="ht-slider"><div id="ht-thumb-p" class="ht-thumb"></div></div></label></div>' +
+                        '<div class="ht-row"><div id="ht-icon-s" class="ht-icon ht-icon-on-t">🚦</div><div class="ht-label-wrap"><div id="ht-label-s" class="ht-label ht-label-on">显示翻译状态标记</div><div class="ht-desc">翻译中/失败一目了然</div></div><label class="ht-toggle"><input id="ht-status-marks" type="checkbox"><div id="ht-slider-s" class="ht-slider"><div id="ht-thumb-s" class="ht-thumb"></div></div></label></div>' +
+                        '<div id="jip-dev-options" class="jip-dev-options">' +
+                            '<div style="padding:0 0 6px;font-size:10px;font-weight:800;letter-spacing:.05em;color:rgba(91,206,250,.65);">开发者选项</div>' +
+                            '<div class="ht-row"><div class="ht-icon ht-icon-on-t">🌐</div><div class="ht-label-wrap"><div class="ht-label ht-label-on">使用网络词库</div><div class="ht-desc">将忽略内置词库</div></div><label class="ht-toggle"><input id="jip-dev-net-dict" type="checkbox"><div id="ht-slider-dev-net-dict" class="ht-slider"><div id="ht-thumb-dev-net-dict" class="ht-thumb"></div></div></label></div>' +
+                            '<div id="jip-dev-net-dict-url" class="jip-url-row"><input id="jip-dev-net-dict-url-input" type="text" placeholder="请输入网络词库 TXT/JSON URL" disabled><button id="jip-dev-net-dict-load" type="button" disabled>加载网络词库</button></div>' +
+                            '<div class="ht-row"><div class="ht-icon ht-icon-on-t">🧹</div><div class="ht-label-wrap"><div class="ht-label ht-label-on">使用网络净化规则</div><div class="ht-desc">将忽略内置隐藏规则</div></div><label class="ht-toggle"><input id="jip-dev-net-hide" type="checkbox"><div id="ht-slider-dev-net-hide" class="ht-slider"><div id="ht-thumb-dev-net-hide" class="ht-thumb"></div></div></label></div>' +
+                            '<div id="jip-dev-net-hide-url" class="jip-url-row"><input id="jip-dev-net-hide-url-input" type="text" placeholder="请输入网络净化规则 TXT/JSON URL" disabled><button id="jip-dev-net-hide-load" type="button" disabled>加载网络净化规则</button></div>' +
+                            '<div class="ht-row"><div class="ht-icon ht-icon-on-t">🌫️</div><div class="ht-label-wrap"><div class="ht-label ht-label-on">封面模糊处理</div><div class="ht-desc">防止开发时旁人窥视敏感封面</div></div><label class="ht-toggle"><input id="jip-dev-blur" type="checkbox"><div id="ht-slider-dev-blur" class="ht-slider"><div id="ht-thumb-dev-blur" class="ht-thumb"></div></div></label></div>' +
+                        '</div>' +
+                        '<div id="ht-st-box">' +
+                            '<div id="ht-st-head"><span class="ht-st-h">翻译状态总览</span><span class="ht-st-tools"><span id="ht-st-legend-btn" class="ht-st-pill" title="展开颜色图例">图例</span></span></div>' +
+                            '<div id="ht-st-bar"><i id="ht-st-bar-fill"></i></div>' +
+                            '<div id="ht-st-chips">' +
+                                '<span class="ht-chip ht-chip-done" title="已翻译：蓝粉白渐变文字"><i>✓</i><b id="ht-num-done">0</b></span>' +
+                                '<span class="ht-chip ht-chip-work" id="ht-chip-work" title="正在翻译 / 排队中"><i>◌</i><b id="ht-num-work">0</b></span>' +
+                                '<span class="ht-chip ht-chip-fail" id="ht-chip-fail" title="翻译失败，可重试"><i>⚠︎</i><b id="ht-num-fail">0</b></span>' +
+                                '<span class="ht-chip ht-chip-same" title="引擎拒译，保留原文"><i>⊘</i><b id="ht-num-same">0</b></span>' +
+                            '</div>' +
+                            '<div id="ht-st-actions"><button id="ht-retry-btn" type="button" disabled>重试失败项</button></div>' +
+                            '<div id="ht-st-legend">' +
+                                '<div class="ht-lg-row"><span class="ht-lg-demo ht-lg-done">渐变</span><span>已翻译完成</span></div>' +
+                                '<div class="ht-lg-row"><span class="ht-lg-demo ht-lg-work">波浪</span><span>正在翻译（呼吸+转圈）</span></div>' +
+                                '<div class="ht-lg-row"><span class="ht-lg-demo ht-lg-pending">点线</span><span>排队中，等待引擎</span></div>' +
+                                '<div class="ht-lg-row"><span class="ht-lg-demo ht-lg-fail">⚠ 框</span><span>翻译失败（点「重试失败项」）</span></div>' +
+                                '<div class="ht-lg-row"><span class="ht-lg-demo ht-lg-same">⊘</span><span>引擎拒译，保留原文</span></div>' +
+                            '</div>' +
+                        '</div>' +
+                    '</div>' +
+                    '<div id="jip-purify-view" style="display:none"><div class="jip-view-title"><button id="jip-purify-back" type="button">← 返回</button><span>净化页面 · 详细设置</span></div><div class="jip-note">关闭净化主开关时，子选项设置保留但暂不生效。</div><div id="jip-purify-options"></div></div></div>' +
+                    '<div id="ht-footer"><div id="ht-status"><div id="ht-dot" class="active"></div><span id="ht-status-text">脚本运行中</span></div><div id="ht-hint">拖动标题栏移动</div></div>' +
+                '</div></div>';
         document.body.appendChild(panel);
 
-        // 二级面板沿用原设置里的名称和完整介绍。
+        // 净化二级面板保留原有各子项及说明；推广横幅不是净化子功能。
         const options = [
-            ['hideBanner','自动关闭应用推广横幅','自动点击底部APP下载推广横幅的关闭按钮'],
             ['hideVipItems','隐藏会员专属控件','隐藏‘更多短评需VIP或App查看’提示、原生相关清单、可播放、中字可播放、LTX破解磁链/可播放等VIP控件'],
             ['hideFooter','隐藏页脚导航栏','隐藏底部导航栏'],
             ['hideFloatButtons','隐藏悬浮按钮','隐藏右下角磁链下载、TOP按钮'],
@@ -1993,12 +2098,12 @@
             const row = document.createElement('div');
             row.className = 'jip-purify-item';
             const main = document.createElement('div');
-            main.className = 'jip-row-main';
+            main.className = 'ht-label-wrap';
             const label = document.createElement('div');
-            label.className = 'jip-label';
+            label.className = 'ht-label ht-label-on';
             label.textContent = item[1];
             const desc = document.createElement('div');
-            desc.className = 'jip-desc';
+            desc.className = 'ht-desc';
             desc.textContent = item[2];
             main.append(label,desc);
             const input = document.createElement('input');
@@ -2006,46 +2111,217 @@
             input.className = 'jip-purify-toggle';
             input.dataset.key = item[0];
             const switchLabel = document.createElement('label');
-            switchLabel.className = 'jip-switch';
-            switchLabel.append(input,document.createElement('i'));
+            switchLabel.className = 'ht-toggle';
+            const track = document.createElement('div');
+            track.className = 'ht-slider';
+            const thumb = document.createElement('div');
+            thumb.className = 'ht-thumb';
+            track.appendChild(thumb);
+            switchLabel.append(input,track);
             const inner = document.createElement('div');
-            inner.className = 'jip-row';
+            inner.className = 'ht-row';
             inner.append(main,switchLabel);
             row.appendChild(inner);
             optionHost.appendChild(row);
         });
 
         const $ = selector => panel.querySelector(selector);
+        const setToggle = (inputId,sliderId,thumbId,on) => {
+            const input = $('#'+inputId), slider = $('#'+sliderId), thumb = $('#'+thumbId);
+            if (input) input.checked = !!on;
+            if (slider) slider.className = 'ht-slider ' + (on ? 'ht-slider-on-t' : 'ht-slider-off');
+            if (thumb) thumb.className = 'ht-thumb ' + (on ? 'ht-thumb-on' : 'ht-thumb-off');
+        };
+        const syncMinimizeUI = () => {
+            const isEdge = !!config.instantPanelMinimized && config.instantPanelMinStyle === 'edge';
+            panel.classList.toggle('ht-docked',isEdge);
+            const collapse = $('#ht-collapsible');
+            if (collapse) collapse.classList.toggle('minimized',!!config.instantPanelMinimized && !isEdge);
+            const minBtn = $('#ht-minimize-btn');
+            if (minBtn) {
+                minBtn.textContent = config.instantPanelMinimized && !isEdge ? '▲' : '▼';
+                minBtn.title = config.instantPanelMinimized && !isEdge ? '展开面板' : '就地收起 / 展开';
+            }
+            const edgeTab = document.getElementById('ht-edge-tab');
+            if (edgeTab) edgeTab.classList.toggle('show',isEdge);
+            if (isEdge) panel.setAttribute('aria-hidden','true');
+            else panel.removeAttribute('aria-hidden');
+        };
         const syncPanel = () => {
-            $('#jip-translation').checked = !!config.translation;
-            $('#jip-purify').checked = config.purifyPage !== false;
-            $('#jip-status-marks').checked = !!config.translationStatusMarks;
-            $('#jip-dev-mode').checked = !!config.developerModeEnabled;
-            $('#jip-dev-options').classList.toggle('open',!!config.developerModeEnabled);
-            $('#jip-dev-desc').textContent = config.developerModeEnabled
-                ? '已开启：网络词库、网络净化规则与封面模糊选项可用。'
-                : '高级网络词库、网络净化规则与封面隐私保护。';
-            $('#jip-dev-net-dict').checked = !!config.devUseNetworkDict;
-            $('#jip-dev-net-hide').checked = !!config.devUseNetworkHide;
-            $('#jip-dev-blur').checked = !!config.devBlurCovers;
-            $('#jip-dev-net-dict-url').value = config.devNetworkDictUrl || '';
-            $('#jip-dev-net-hide-url').value = config.devNetworkHideUrl || '';
-            $('#jip-dev-net-dict-url').disabled = !config.developerModeEnabled || !config.devUseNetworkDict;
-            $('#jip-dev-net-dict-load').disabled = !config.developerModeEnabled || !config.devUseNetworkDict;
-            $('#jip-dev-net-hide-url').disabled = !config.developerModeEnabled || !config.devUseNetworkHide;
-            $('#jip-dev-net-hide-load').disabled = !config.developerModeEnabled || !config.devUseNetworkHide;
-            $('#jip-purify-desc').textContent = config.purifyPage === false
-                ? '已暂停净化；各子选项设置仍会保留。'
-                : '净化主开关已启用；可进入详细设置管理各隐藏项目。';
+            setToggle('ht-translate','ht-slider-t','ht-thumb-t',config.translation);
+            setToggle('ht-purify','ht-slider-p','ht-thumb-p',config.purifyPage !== false);
+            setToggle('ht-status-marks','ht-slider-s','ht-thumb-s',config.translationStatusMarks);
+            const devOn = !!config.developerModeEnabled;
+            $('#ht-dev-mode').setAttribute('aria-checked',String(devOn));
+            $('#ht-icon-d').className = 'ht-icon ' + (devOn ? 'ht-icon-on-t' : 'ht-icon-off-t');
+            $('#ht-label-d').className = 'ht-label ' + (devOn ? 'ht-label-on' : 'ht-label-off');
+            $('#ht-slider-d').className = 'ht-slider ' + (devOn ? 'ht-slider-on-t' : 'ht-slider-off');
+            $('#ht-thumb-d').className = 'ht-thumb ' + (devOn ? 'ht-thumb-on' : 'ht-thumb-off');
+            $('#ht-dev-desc').textContent = devOn ? '已开启，返回设置面板查看开发者选项' : '高级调试与隐私保护';
+            $('#jip-dev-options').style.display = devOn ? 'block' : 'none';
+            setToggle('jip-dev-net-dict','ht-slider-dev-net-dict','ht-thumb-dev-net-dict',config.devUseNetworkDict);
+            setToggle('jip-dev-net-hide','ht-slider-dev-net-hide','ht-thumb-dev-net-hide',config.devUseNetworkHide);
+            setToggle('jip-dev-blur','ht-slider-dev-blur','ht-thumb-dev-blur',config.devBlurCovers);
+            $('#jip-dev-net-dict-url-input').value = config.devNetworkDictUrl || '';
+            $('#jip-dev-net-hide-url-input').value = config.devNetworkHideUrl || '';
+            const dictOn = devOn && !!config.devUseNetworkDict;
+            const hideOn = devOn && !!config.devUseNetworkHide;
+            $('#jip-dev-net-dict-url-input').disabled = !dictOn;
+            $('#jip-dev-net-dict-load').disabled = !dictOn;
+            $('#jip-dev-net-hide-url-input').disabled = !hideOn;
+            $('#jip-dev-net-hide-load').disabled = !hideOn;
+            $('#jip-dev-net-dict-url').classList.toggle('enabled',dictOn);
+            $('#jip-dev-net-hide-url').classList.toggle('enabled',hideOn);
+            $('#ht-purify-desc').textContent = config.purifyPage === false ? '已暂停净化；各子选项设置仍会保留。' : '隐藏广告推广区块';
             panel.querySelectorAll('.jip-purify-toggle').forEach(input => {
                 input.checked = !!config[input.dataset.key];
                 input.disabled = config.purifyPage === false;
                 input.closest('.jip-purify-item').classList.toggle('is-disabled',input.disabled);
+                const track = input.nextElementSibling;
+                if (track) track.className = 'ht-slider ' + (input.checked ? 'ht-slider-on-t' : 'ht-slider-off');
+                if (track && track.firstElementChild) track.firstElementChild.className = 'ht-thumb ' + (input.checked ? 'ht-thumb-on' : 'ht-thumb-off');
             });
+            $('#ht-st-legend').classList.toggle('show',!!config.msStatusLegendOpen);
+            $('#ht-st-legend-btn').classList.toggle('on',!!config.msStatusLegendOpen);
             renderMsTranslationStats();
+            syncMinimizeUI();
         };
 
-        $('#jip-translation').addEventListener('change',e => {
+        const applyDevMode = enabled => {
+            const wasEnabled = !!config.developerModeEnabled;
+            config.developerModeEnabled = !!enabled;
+            if (config.developerModeEnabled && !wasEnabled) {
+                config.devUseNetworkDict = false;
+                config.devUseNetworkHide = false;
+                config.devBlurCovers = true;
+                networkTranslations = Object.create(null);
+                rebuildActiveTranslations();
+            } else if (!config.developerModeEnabled && wasEnabled) {
+                config.devUseNetworkDict = false;
+                config.devUseNetworkHide = false;
+                config.devBlurCovers = false;
+                networkTranslations = Object.create(null);
+                networkHideRules = [];
+                rebuildActiveTranslations();
+                applyNetworkHideRules([]);
+                refreshLocalDictionaryTranslations();
+            }
+            saveConfig();
+            syncPanel();
+            applyDevCoverBlur();
+        };
+
+        const header = $('#ht-header');
+        const collapsible = $('#ht-collapsible');
+        const minBtn = $('#ht-minimize-btn');
+        const edgeTab = document.createElement('div');
+        edgeTab.id = 'ht-edge-tab';
+        edgeTab.setAttribute('role','button');
+        edgeTab.tabIndex = 0;
+        edgeTab.setAttribute('aria-label','展开面板（可上下拖动）');
+        edgeTab.innerHTML = '<span class="ht-et-flag"></span><svg class="ht-et-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg><span class="ht-et-grip"><i></i><i></i><i></i></span><span class="ht-et-tip">展开面板 · 可拖动</span>';
+        document.body.appendChild(edgeTab);
+        const clampEdgeY = (top,height) => Math.max(8,Math.min(window.innerHeight-height-8,top));
+        const applyEdgeSide = side => {
+            config.instantPanelEdgeSide = side;
+            edgeTab.classList.toggle('side-left',side === 'left');
+            edgeTab.classList.toggle('side-right',side !== 'left');
+        };
+        const placeEdgeTab = () => {
+            const h = edgeTab.offsetHeight || 80;
+            edgeTab.style.top = clampEdgeY(config.instantPanelEdgeY * window.innerHeight - h/2,h) + 'px';
+            applyEdgeSide(config.instantPanelEdgeSide || 'right');
+        };
+        const playEdgeEnter = () => {
+            edgeTab.classList.remove('enter');
+            void edgeTab.offsetWidth;
+            edgeTab.classList.add('enter');
+        };
+        edgeTab.addEventListener('animationend',e => { if(e.target === edgeTab) edgeTab.classList.remove('enter'); });
+        const dockToEdge = () => {
+            const rect = panel.getBoundingClientRect();
+            config.instantPanelEdgeSide = (rect.left+rect.width/2) < window.innerWidth/2 ? 'left' : 'right';
+            config.instantPanelEdgeY = Math.max(.12,Math.min(.88,(rect.top+rect.height/2)/window.innerHeight));
+            config.instantPanelMinimized = true;
+            config.instantPanelMinStyle = 'edge';
+            saveConfig();
+            syncMinimizeUI();
+            placeEdgeTab();
+            playEdgeEnter();
+        };
+        const undockFromEdge = () => {
+            config.instantPanelMinimized = false;
+            config.instantPanelMinStyle = 'collapse';
+            saveConfig();
+            syncMinimizeUI();
+            edgeTab.classList.remove('enter','dragging');
+        };
+
+        const cluster = document.createElement('div');
+        cluster.id = 'ht-min-cluster';
+        header.insertBefore(cluster,minBtn);
+        cluster.appendChild(minBtn);
+        const edgeBtn = document.createElement('button');
+        edgeBtn.type = 'button';
+        edgeBtn.id = 'ht-edge-btn';
+        edgeBtn.title = '吸附侧边（自动选最近边）';
+        edgeBtn.setAttribute('aria-label','吸附侧边');
+        edgeBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3v10"/><path d="M3 8h7"/><path d="M7.5 5.5L10 8l-2.5 2.5"/></svg>';
+        cluster.appendChild(edgeBtn);
+        const hint = $('#ht-hint');
+        const hintText = hint.textContent;
+        cluster.addEventListener('pointerenter',() => { hint.textContent='左：就地收起 · 右：吸附侧边'; });
+        cluster.addEventListener('pointerleave',() => { hint.textContent=hintText; });
+        edgeBtn.addEventListener('click',e => { e.stopPropagation(); dockToEdge(); });
+        minBtn.addEventListener('click',e => {
+            e.stopPropagation();
+            config.instantPanelMinimized = !(config.instantPanelMinimized && config.instantPanelMinStyle === 'collapse');
+            config.instantPanelMinStyle = 'collapse';
+            saveConfig();
+            syncMinimizeUI();
+        });
+
+        // 关于页面沿用 linshi3：进入前暂存收起模式，返回时恢复。
+        const aboutPage = $('#ht-about');
+        const bodyPage = $('#ht-body');
+        const footerBar = $('#ht-footer');
+        const headerBar = $('#ht-header');
+        let wasMinimizedBeforeAbout = false;
+        let minStyleBeforeAbout = 'collapse';
+        const showAbout = () => {
+            wasMinimizedBeforeAbout = !!config.instantPanelMinimized;
+            minStyleBeforeAbout = config.instantPanelMinStyle || 'collapse';
+            if (wasMinimizedBeforeAbout) {
+                config.instantPanelMinimized = false;
+                config.instantPanelMinStyle = 'collapse';
+                syncMinimizeUI();
+            }
+            headerBar.style.display = 'none';
+            bodyPage.style.display = 'none';
+            footerBar.style.display = 'none';
+            aboutPage.classList.add('visible');
+            collapsible.classList.remove('minimized');
+        };
+        const showSettings = () => {
+            aboutPage.classList.remove('visible');
+            headerBar.style.display = '';
+            bodyPage.style.display = '';
+            footerBar.style.display = '';
+            if (wasMinimizedBeforeAbout) {
+                config.instantPanelMinimized = true;
+                config.instantPanelMinStyle = minStyleBeforeAbout;
+                syncMinimizeUI();
+                if (minStyleBeforeAbout === 'edge') placeEdgeTab();
+                saveConfig();
+            }
+            wasMinimizedBeforeAbout = false;
+            minStyleBeforeAbout = 'collapse';
+        };
+        $('#ht-logo').addEventListener('click',e => { e.stopPropagation(); showAbout(); });
+        $('#ht-about-back').addEventListener('click',showSettings);
+
+        // 主面板开关。
+        $('#ht-translate').addEventListener('change',e => {
             instantTranslationGeneration++;
             config.translation = e.target.checked;
             saveConfig();
@@ -2067,45 +2343,27 @@
             }
             syncPanel();
         });
-
-        $('#jip-purify').addEventListener('change',e => {
+        $('#ht-purify').addEventListener('change',e => {
             config.purifyPage = e.target.checked;
             saveConfig();
             applyInstantPurifySettings();
             syncPanel();
         });
-
-        $('#jip-status-marks').addEventListener('change',e => {
+        $('#ht-status-marks').addEventListener('change',e => {
             config.translationStatusMarks = e.target.checked;
             saveConfig();
             refreshMsStatusDecorations();
             syncPanel();
         });
 
-        $('#jip-dev-mode').addEventListener('change',e => {
-            const wasEnabled = !!config.developerModeEnabled;
-            config.developerModeEnabled = e.target.checked;
-            if (config.developerModeEnabled && !wasEnabled) {
-                config.devUseNetworkDict = false;
-                config.devUseNetworkHide = false;
-                config.devBlurCovers = true;
-                networkTranslations = Object.create(null);
-                rebuildActiveTranslations();
-            } else if (!config.developerModeEnabled && wasEnabled) {
-                config.devUseNetworkDict = false;
-                config.devUseNetworkHide = false;
-                config.devBlurCovers = false;
-                networkTranslations = Object.create(null);
-                networkHideRules = [];
-                rebuildActiveTranslations();
-                applyNetworkHideRules([]);
-                refreshLocalDictionaryTranslations();
-            }
-            saveConfig();
-            syncPanel();
-            applyDevCoverBlur();
+        // 开发者模式只在 About 页面中出现。
+        $('#ht-dev-mode').addEventListener('click',e => { e.stopPropagation(); applyDevMode(!config.developerModeEnabled); });
+        $('#ht-row-dev').addEventListener('click',e => {
+            if (e.target.closest && e.target.closest('#ht-dev-mode,a,button,input,select,textarea')) return;
+            applyDevMode(!config.developerModeEnabled);
         });
 
+        // 开发者子选项仍即时生效。
         $('#jip-dev-net-dict').addEventListener('change',async e => {
             config.devUseNetworkDict = e.target.checked;
             if (!config.devUseNetworkDict) {
@@ -2123,141 +2381,121 @@
             syncPanel();
             if (config.devUseNetworkDict && config.translation) setTimeout(runMsTranslation,0);
         });
-        $('#jip-dev-net-dict-url').addEventListener('change',e => {
-            config.devNetworkDictUrl = e.target.value.trim();
-            saveConfig();
-        });
+        $('#jip-dev-net-dict-url-input').addEventListener('change',e => { config.devNetworkDictUrl=e.target.value.trim(); saveConfig(); });
         $('#jip-dev-net-dict-load').addEventListener('click',async () => {
-            const url = ($('#jip-dev-net-dict-url').value || '').trim();
-            if (!/\.(txt|json)(?:$|\?)/i.test(url)) {
-                alert('网络词库 URL 必须以 .txt 或 .json 结尾');
-                return;
-            }
-            config.devNetworkDictUrl = url;
-            saveConfig();
+            const url = ($('#jip-dev-net-dict-url-input').value || '').trim();
+            if (!/\.(txt|json)(?:$|\?)/i.test(url)) { alert('网络词库 URL 必须以 .txt 或 .json 结尾'); return; }
+            config.devNetworkDictUrl=url; saveConfig();
             if (config.devUseNetworkDict) {
-                const loaded = await loadNetworkDict(url);
-                if (!loaded) {
-                    config.devUseNetworkDict = false;
-                    networkTranslations = Object.create(null);
-                    refreshLocalDictionaryTranslations();
-                    saveConfig();
-                    syncPanel();
-                }
+                const loaded=await loadNetworkDict(url);
+                if (!loaded) { config.devUseNetworkDict=false; networkTranslations=Object.create(null); refreshLocalDictionaryTranslations(); saveConfig(); syncPanel(); }
             } else alert('URL 已保存。开启「使用网络词库」后加载。');
         });
-
         $('#jip-dev-net-hide').addEventListener('change',async e => {
-            config.devUseNetworkHide = e.target.checked;
-            if (!config.devUseNetworkHide) {
-                networkHideRules = [];
-                applyNetworkHideRules([]);
-            } else if (config.devNetworkHideUrl) {
-                const loaded = await loadNetworkHideRules(config.devNetworkHideUrl);
-                if (!loaded) {
-                    config.devUseNetworkHide = false;
-                    networkHideRules = [];
-                    applyNetworkHideRules([]);
-                }
+            config.devUseNetworkHide=e.target.checked;
+            if (!config.devUseNetworkHide) { networkHideRules=[]; applyNetworkHideRules([]); }
+            else if (config.devNetworkHideUrl) {
+                const loaded=await loadNetworkHideRules(config.devNetworkHideUrl);
+                if (!loaded) { config.devUseNetworkHide=false; networkHideRules=[]; applyNetworkHideRules([]); }
             }
-            saveConfig();
-            syncPanel();
+            saveConfig(); syncPanel();
         });
-        $('#jip-dev-net-hide-url').addEventListener('change',e => {
-            config.devNetworkHideUrl = e.target.value.trim();
-            saveConfig();
-        });
+        $('#jip-dev-net-hide-url-input').addEventListener('change',e => { config.devNetworkHideUrl=e.target.value.trim(); saveConfig(); });
         $('#jip-dev-net-hide-load').addEventListener('click',async () => {
-            const url = ($('#jip-dev-net-hide-url').value || '').trim();
-            if (!/\.(txt|json)(?:$|\?)/i.test(url)) {
-                alert('网络净化规则 URL 必须以 .txt 或 .json 结尾');
-                return;
-            }
-            config.devNetworkHideUrl = url;
-            saveConfig();
+            const url=($('#jip-dev-net-hide-url-input').value || '').trim();
+            if (!/\.(txt|json)(?:$|\?)/i.test(url)) { alert('网络净化规则 URL 必须以 .txt 或 .json 结尾'); return; }
+            config.devNetworkHideUrl=url; saveConfig();
             if (config.devUseNetworkHide) {
-                const loaded = await loadNetworkHideRules(url);
-                if (!loaded) {
-                    config.devUseNetworkHide = false;
-                    networkHideRules = [];
-                    applyNetworkHideRules([]);
-                    saveConfig();
-                    syncPanel();
-                }
+                const loaded=await loadNetworkHideRules(url);
+                if (!loaded) { config.devUseNetworkHide=false; networkHideRules=[]; applyNetworkHideRules([]); saveConfig(); syncPanel(); }
             } else alert('URL 已保存。开启「使用网络净化规则」后加载。');
         });
-
-        $('#jip-dev-blur').addEventListener('change',e => {
-            config.devBlurCovers = e.target.checked;
-            saveConfig();
-            applyDevCoverBlur();
-        });
+        $('#jip-dev-blur').addEventListener('change',e => { config.devBlurCovers=e.target.checked; saveConfig(); applyDevCoverBlur(); });
 
         panel.querySelectorAll('.jip-purify-toggle').forEach(input => {
-            input.addEventListener('change',() => {
-                config[input.dataset.key] = input.checked;
-                saveConfig();
-                applyInstantPurifySettings();
-                syncPanel();
-            });
+            input.addEventListener('change',() => { config[input.dataset.key]=input.checked; saveConfig(); applyInstantPurifySettings(); syncPanel(); });
         });
-
-        $('#jip-purify-details').addEventListener('click',() => {
-            $('#jip-main-view').style.display = 'none';
-            $('#jip-purify-view').style.display = 'block';
-            $('#jip-content').scrollTop = 0;
-        });
-        $('#jip-purify-back').addEventListener('click',() => {
-            $('#jip-purify-view').style.display = 'none';
-            $('#jip-main-view').style.display = 'block';
-        });
-        $('#javdb-ms-legend-btn').addEventListener('click',() => {
-            config.msStatusLegendOpen = !config.msStatusLegendOpen;
-            $('#javdb-ms-st-legend').classList.toggle('show',!!config.msStatusLegendOpen);
-            $('#javdb-ms-legend-btn').classList.toggle('on',!!config.msStatusLegendOpen);
+        $('#jip-purify-details').addEventListener('click',() => { $('#jip-main-view').style.display='none'; $('#jip-purify-view').style.display='block'; $('#ht-body').scrollTop=0; });
+        $('#jip-purify-back').addEventListener('click',() => { $('#jip-purify-view').style.display='none'; $('#jip-main-view').style.display='block'; });
+        $('#ht-st-legend-btn').addEventListener('click',() => {
+            config.msStatusLegendOpen=!config.msStatusLegendOpen;
+            $('#ht-st-legend').classList.toggle('show',!!config.msStatusLegendOpen);
+            $('#ht-st-legend-btn').classList.toggle('on',!!config.msStatusLegendOpen);
             saveConfig();
         });
-        $('#javdb-ms-retry-failed').addEventListener('click',() => retryFailedMsTranslations(true));
-        $('#jip-open-settings').addEventListener('click',() => {
-            const settings = document.querySelector('.javdb-settings-panel');
-            const overlay = document.querySelector('.javdb-settings-overlay');
-            if (settings && overlay) {
-                settings.classList.add('active');
-                overlay.classList.add('active');
+        $('#ht-retry-btn').addEventListener('click',() => retryFailedMsTranslations(true));
+
+        // 侧边把手上下拖动，越过屏幕中线自动换边，点击时恢复面板。
+        let edgePointerId=null, edgeMoved=false, edgeDownX=0, edgeDownY=0, edgeStartTop=0;
+        edgeTab.addEventListener('pointerdown',e => {
+            if (e.pointerType==='mouse' && e.button!==0) return;
+            edgePointerId=e.pointerId; edgeMoved=false; edgeDownX=e.clientX; edgeDownY=e.clientY; edgeStartTop=edgeTab.offsetTop;
+            try { edgeTab.setPointerCapture(edgePointerId); } catch(e) {}
+        });
+        edgeTab.addEventListener('pointermove',e => {
+            if (e.pointerId!==edgePointerId) return;
+            const dx=e.clientX-edgeDownX, dy=e.clientY-edgeDownY;
+            if (!edgeMoved && Math.hypot(dx,dy)<5) return;
+            if (!edgeMoved) { edgeMoved=true; edgeTab.classList.add('dragging'); }
+            const h=edgeTab.offsetHeight, top=clampEdgeY(edgeStartTop+dy,h);
+            edgeTab.style.top=top+'px';
+            config.instantPanelEdgeY=(top+h/2)/window.innerHeight;
+            applyEdgeSide(e.clientX<window.innerWidth/2?'left':'right');
+        });
+        const endEdgeDrag=e => {
+            if (e.pointerId!==edgePointerId) return;
+            try { edgeTab.releasePointerCapture(edgePointerId); } catch(e) {}
+            edgePointerId=null; edgeTab.classList.remove('dragging');
+            if (edgeMoved) saveConfig();
+            setTimeout(() => { edgeMoved=false; },0);
+        };
+        edgeTab.addEventListener('pointerup',endEdgeDrag);
+        edgeTab.addEventListener('pointercancel',endEdgeDrag);
+        edgeTab.addEventListener('click',e => { if (edgeMoved) { e.stopPropagation(); e.preventDefault(); return; } undockFromEdge(); });
+        edgeTab.addEventListener('keydown',e => {
+            if (e.key==='Enter' || e.key===' ') { e.preventDefault(); undockFromEdge(); }
+            else if (e.key==='ArrowUp' || e.key==='ArrowDown') {
+                e.preventDefault();
+                config.instantPanelEdgeY=Math.max(.08,Math.min(.92,config.instantPanelEdgeY+(e.key==='ArrowUp'?-.04:.04)));
+                placeEdgeTab(); saveConfig();
             }
         });
-        $('#jip-minimize').addEventListener('click',e => {
-            e.stopPropagation();
-            panel.classList.toggle('is-collapsed');
-            $('#jip-minimize').textContent = panel.classList.contains('is-collapsed') ? '展开' : '收起';
+
+        // 头部拖动，左侧 Logo 与右侧按钮簇保持独立点击。
+        let panelPointerId=null, dragStartX=0, dragStartY=0, panelStartLeft=0, panelStartBottom=0;
+        header.addEventListener('pointerdown',e => {
+            if (e.target.closest && e.target.closest('#ht-logo,#ht-min-cluster,button,input,label')) return;
+            if (e.pointerType==='mouse' && e.button!==0) return;
+            panelPointerId=e.pointerId; dragStartX=e.clientX; dragStartY=e.clientY; panelStartLeft=panel.offsetLeft;
+            const parsed=parseInt(panel.style.bottom,10);
+            panelStartBottom=Number.isFinite(parsed)?parsed:config.instantPanelPosition.bottom;
+            try { header.setPointerCapture(panelPointerId); } catch(e) {}
+        });
+        header.addEventListener('pointermove',e => {
+            if (e.pointerId!==panelPointerId) return;
+            const dx=e.clientX-dragStartX, dy=e.clientY-dragStartY;
+            const left=Math.max(0,Math.min(window.innerWidth-panel.offsetWidth,panelStartLeft+dx));
+            const bottom=Math.max(0,Math.min(window.innerHeight-panel.offsetHeight,panelStartBottom-dy));
+            panel.style.left=left+'px'; panel.style.bottom=bottom+'px';
+            config.instantPanelPosition={left,bottom};
+        });
+        const endPanelDrag=e => { if(e.pointerId!==panelPointerId)return; panelPointerId=null; saveConfig(); };
+        header.addEventListener('pointerup',endPanelDrag);
+        header.addEventListener('pointercancel',endPanelDrag);
+        window.addEventListener('resize',() => {
+            const left=Math.max(0,Math.min(window.innerWidth-panel.offsetWidth,parseInt(panel.style.left,10)||0));
+            const bottom=Math.max(0,Math.min(window.innerHeight-panel.offsetHeight,parseInt(panel.style.bottom,10)||0));
+            panel.style.left=left+'px'; panel.style.bottom=bottom+'px';
+            config.instantPanelPosition={left,bottom};
+            if(config.instantPanelMinimized && config.instantPanelMinStyle==='edge')placeEdgeTab();
+            saveConfig();
         });
 
-        // 支持拖动悬浮面板，避免遮挡页面主体内容。
-        const handle = $('#jip-drag-handle');
-        let dragState = null;
-        handle.addEventListener('pointerdown',e => {
-            if (e.target.closest('button,input,label')) return;
-            const rect = panel.getBoundingClientRect();
-            dragState = {x:e.clientX,y:e.clientY,left:rect.left,top:rect.top,id:e.pointerId};
-            panel.style.left = rect.left + 'px';
-            panel.style.top = rect.top + 'px';
-            panel.style.right = 'auto';
-            panel.style.bottom = 'auto';
-            try { handle.setPointerCapture(e.pointerId); } catch (err) {}
-        });
-        handle.addEventListener('pointermove',e => {
-            if (!dragState || dragState.id !== e.pointerId) return;
-            const left = Math.max(4,Math.min(window.innerWidth-panel.offsetWidth-4,dragState.left+e.clientX-dragState.x));
-            const top = Math.max(4,Math.min(window.innerHeight-48,dragState.top+e.clientY-dragState.y));
-            panel.style.left = left + 'px';
-            panel.style.top = top + 'px';
-        });
-        const endDrag = e => { if (dragState && (!e || dragState.id === e.pointerId)) dragState = null; };
-        handle.addEventListener('pointerup',endDrag);
-        handle.addEventListener('pointercancel',endDrag);
-
-        $('#javdb-ms-st-legend').classList.toggle('show',!!config.msStatusLegendOpen);
-        $('#javdb-ms-legend-btn').classList.toggle('on',!!config.msStatusLegendOpen);
+        const pos=config.instantPanelPosition && Number.isFinite(config.instantPanelPosition.left) &&
+            Number.isFinite(config.instantPanelPosition.bottom) ? config.instantPanelPosition : {left:20,bottom:20};
+        panel.style.left=pos.left+'px'; panel.style.bottom=pos.bottom+'px';
+        applyEdgeSide(config.instantPanelEdgeSide||'right');
+        placeEdgeTab();
         syncPanel();
         applyInstantPurifySettings();
     }
@@ -4630,7 +4868,7 @@
     }
 
     function renderMsTranslationStats() {
-        if (!document.getElementById('javdb-ms-st-box')) return;
+        if (!document.getElementById('ht-st-box')) return;
         const count = selector => document.querySelectorAll(selector).length;
         const stats = {
             done: count('[data-javdb-ms-done="true"]'),
@@ -4639,20 +4877,42 @@
             failed: count('[data-javdb-ms-status="failed"]'),
             same: count('[data-javdb-ms-status="same"]')
         };
-        const total = stats.done + stats.pending + stats.working + stats.failed + stats.same;
+        const busy = stats.working + stats.pending;
+        const total = stats.done + busy + stats.failed + stats.same;
         const setValue = (id, value) => {
             const el = document.getElementById(id);
             if (el && el.textContent !== String(value)) el.textContent = String(value);
         };
-        setValue('javdb-ms-num-done', stats.done);
-        setValue('javdb-ms-num-pending', stats.pending);
-        setValue('javdb-ms-num-working', stats.working);
-        setValue('javdb-ms-num-failed', stats.failed);
-        setValue('javdb-ms-num-same', stats.same);
-        const fill = document.getElementById('javdb-ms-st-fill');
+        setValue('ht-num-done', stats.done);
+        setValue('ht-num-work', busy);
+        setValue('ht-num-fail', stats.failed);
+        setValue('ht-num-same', stats.same);
+
+        const workChip = document.getElementById('ht-chip-work');
+        if (workChip) workChip.classList.toggle('busy', busy > 0);
+        const failChip = document.getElementById('ht-chip-fail');
+        if (failChip) failChip.classList.toggle('alert', stats.failed > 0);
+
+        const retry = document.getElementById('ht-retry-btn');
+        if (retry) {
+            const disabled = !config.translation || stats.failed === 0;
+            retry.disabled = disabled;
+            retry.classList.toggle('disabled', disabled);
+        }
+
+        const fill = document.getElementById('ht-st-bar-fill');
         if (fill) fill.style.width = (total ? Math.round(stats.done / total * 100) : 0) + '%';
-        const retry = document.getElementById('javdb-ms-retry-failed');
-        if (retry) retry.disabled = !config.translation || stats.failed === 0;
+        const bar = document.getElementById('ht-st-bar');
+        if (bar) bar.classList.toggle('busy', busy > 0);
+
+        const statusText = document.getElementById('ht-status-text');
+        if (statusText) {
+            if (!config.translation && config.purifyPage === false) statusText.textContent = '已暂停';
+            else if (busy > 0) statusText.textContent = '翻译中 ' + busy + ' 项';
+            else statusText.textContent = '脚本运行中';
+        }
+        const dot = document.getElementById('ht-dot');
+        if (dot) dot.classList.toggle('inactive', !config.translation && config.purifyPage === false);
     }
 
     function retryFailedMsTranslations(isManual) {
@@ -4985,15 +5245,12 @@
             '.tile-item .thumb img:hover',
             '.article-item .thumb img:hover',
             '.article-item .cover img:hover',
-            '.article-item:hover .cover img',
-            '#recommend-container .item > a:hover img',
+            '#recommend-container .item > a img:hover',
             '.column-video-cover img.video-cover:hover',
-            '.column-video-cover a:hover img.video-cover',
-            '.preview-images .preview-video-container:hover img.video-cover',
-            '.preview-images a.tile-item:hover > img',
-            '.preview-images .tile-item:hover img',
-            '.fancybox__slide.has-image img.fancybox-image:hover',
-            '.fancybox__slide.has-image:hover img.fancybox-image'
+            '.preview-images .preview-video-container img.video-cover:hover',
+            '.preview-images a.tile-item > img:hover',
+            '.preview-images .tile-item img:hover',
+            '.fancybox__slide.has-image img.fancybox-image:hover'
         ].join(',');
 
         style.textContent =
@@ -5153,7 +5410,7 @@
     // 网站控制器(app-banner#close)点击后写入 hide_app_banner_v2 cookie(30天)并隐藏横幅；
     // 若点击时 Stimulus 控制器尚未接管则点击无效，故持续补点，直到 cookie 写入或超时
     function autoClickAppBannerCloseFast() {
-        if (!isPurifyFeatureEnabled('hideBanner')) return;
+        if (!config.hideBanner) return;
         if (autoClickAppBannerCloseFast._timer) return;
         const started = Date.now();
         let lastClick = 0;
@@ -7347,6 +7604,14 @@
             // 先检测域名，再执行可恢复的净化规则。
             detectLatestDomain();
             applyInstantPurifySettings();
+            // 自动关闭应用推广横幅是独立功能，不受「净化页面」总开关影响。
+            if (config.hideBanner && !document.cookie.includes('hide_app_banner_v2=') &&
+                document.querySelector('aside.app-banner')) {
+                autoClickAppBannerCloseFast();
+            } else if (!config.hideBanner && autoClickAppBannerCloseFast._timer) {
+                clearInterval(autoClickAppBannerCloseFast._timer);
+                autoClickAppBannerCloseFast._timer = null;
+            }
             if (config.fixVipCover) {
                 fixMemberExclusiveVideo(); 
             }
