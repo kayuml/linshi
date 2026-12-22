@@ -3658,6 +3658,7 @@
             }
         };
         const candidates = [];
+        const imageHostPages = [];
         const addCandidate = (raw, source, hint = '') => {
             const url = normalizeImageUrl(raw);
             if (!url) return;
@@ -3672,12 +3673,16 @@
             candidates.push({ url, score });
         };
 
-        // 1. 显式原图链接优先；不再依赖文本必须包含完整大写的 CLICK HERE。
+        // 1. 显式原图链接优先。CLICK HERE 若指向 Imagetwist，先记录托管页，稍后解析真实图片。
         for (const a of detailDoc.querySelectorAll('a[href]')) {
             const label = (a.textContent || '').trim();
             const href = a.getAttribute('href') || '';
             if (/^click\s*here!?$/i.test(label) || /click\s*here/i.test(a.getAttribute('title') || '')) {
-                addCandidate(href, 'click-here', label + ' ' + (a.getAttribute('title') || ''));
+                try {
+                    const target = new URL(href, detailPageUrl);
+                    if (/(?:^|\.)imagetwist\.com$/i.test(target.hostname)) imageHostPages.push(target.href);
+                    else addCandidate(href, 'click-here', label + ' ' + (a.getAttribute('title') || ''));
+                } catch (e) {}
             } else if (a.querySelector('img') && /\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)/i.test(href)) {
                 addCandidate(href, 'anchor-image', label + ' ' + (a.getAttribute('title') || ''));
             }
@@ -3701,6 +3706,32 @@
                     return { url: pieces[0], amount };
                 }).sort((a, b) => b.amount - a.amount)[0];
                 if (best) addCandidate(best.url, 'article-image', hint);
+            }
+        }
+
+        // Imagetwist 托管页中的真实图片位于 img.pic[src]，并以 12 位 ID 对应原链接。
+        for (const pageUrl of imageHostPages) {
+            try {
+                const page = new URL(pageUrl);
+                const expectedId = page.pathname.match(/^\/([a-z0-9]{12})\/[^/]+\.(?:jpe?g|png|webp)$/i)?.[1];
+                if (!expectedId) continue;
+                const hostHtml = await gmHttpGet(pageUrl);
+                if (typeof hostHtml !== 'string') continue;
+                const hostDoc = new DOMParser().parseFromString(hostHtml, 'text/html');
+                for (const img of hostDoc.querySelectorAll('img.pic[src]')) {
+                    const raw = img.getAttribute('src') || '';
+                    try {
+                        const imageUrl = new URL(raw, pageUrl);
+                        const imageId = imageUrl.pathname.match(/^\/i\/\d+\/([a-z0-9]+)\.(?:jpe?g|png|webp)(?:\/[^/]+)?$/i)?.[1];
+                        if (imageUrl.protocol === 'https:' &&
+                            /^img\d+\.imagetwist\.com$/i.test(imageUrl.hostname) &&
+                            imageId === expectedId) {
+                            addCandidate(imageUrl.href, 'click-here', 'imagetwist');
+                        }
+                    } catch (e) {}
+                }
+            } catch (e) {
+                console.warn('[JavDB增强助手] Imagetwist 图片解析失败:', pageUrl, e);
             }
         }
 
