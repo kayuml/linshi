@@ -5410,15 +5410,36 @@
             '.javdb-ms-st-legend.show{display:block;}' +
             '.javdb-ms-st-legend strong{display:inline-block;min-width:58px;}' +
             'html[data-theme="dark"] .javdb-ms-st-box{background:linear-gradient(135deg,rgba(91,206,250,.08),rgba(245,169,184,.08));}' +
+            // 列表卡片标题允许完整换行，避免单行省略导致长标题后半段不可见。
+            '.movie-list .item .video-title,.tile-item .video-title,#recommend-container .item>a .video-title,.article-item .article-title{' +
+                'display:block!important;min-width:0;max-width:100%;max-height:none!important;white-space:normal!important;' +
+                'overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere;' +
+                '-webkit-line-clamp:unset!important;-webkit-box-orient:initial!important;}' +
             '@media(prefers-reduced-motion:reduce){.javdb-ms-status-working,.javdb-ms-status-working::after{animation:none!important;}}';
         (document.head || document.documentElement).appendChild(style);
     }
 
+    // 状态数据仍记录在卡片根节点，供统计/重试使用；视觉装饰只落在标题节点。
+    function getMsStatusVisualTarget(el) {
+        if (!el || el.nodeType !== 1) return null;
+        if (el.matches('h2.title.is-4, .video-title, .article-title')) return el;
+        return el.querySelector('.video-title, .article-title');
+    }
+
     function applyMsStatusDecoration(el) {
         if (!el || el.nodeType !== 1) return;
-        Object.values(JAVDB_MS_STATUS_CLASSES).forEach(cls => el.classList.remove(cls));
+
+        // 清理根节点及标题节点上的旧状态类，防止热更新/重试后残留。
+        const candidates = [el, ...el.querySelectorAll('.video-title, .article-title')];
+        candidates.forEach(target => {
+            Object.values(JAVDB_MS_STATUS_CLASSES).forEach(cls => target.classList.remove(cls));
+        });
+
         const status = el.getAttribute('data-javdb-ms-status');
-        if (config.translationStatusMarks && status && JAVDB_MS_STATUS_CLASSES[status]) el.classList.add(JAVDB_MS_STATUS_CLASSES[status]);
+        const visualTarget = getMsStatusVisualTarget(el);
+        if (visualTarget && config.translationStatusMarks && status && JAVDB_MS_STATUS_CLASSES[status]) {
+            visualTarget.classList.add(JAVDB_MS_STATUS_CLASSES[status]);
+        }
     }
 
     function scheduleMsStatusRefresh() {
