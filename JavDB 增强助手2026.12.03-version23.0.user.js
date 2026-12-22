@@ -1396,7 +1396,90 @@
         });
     }
 
+    let instantPurifyStyle = null;
+
+    function applyInstantPurifyCss() {
+        const styles = [];
+
+        // 横幅与年龄验证为独立功能，不受「净化页面」总开关影响。
+        if (config.hideBanner) {
+            styles.push('aside.app-banner, nav.app-desktop-banner { display: none !important; }');
+        }
+        if (config.autoClickAge) {
+            styles.push('div.modal.is-active.over18-modal { opacity: 0 !important; pointer-events: none !important; }');
+        }
+
+        if (isPurifyFeatureEnabled('hideVipItems')) {
+            styles.push(`
+                li[data-movie-tab-target="listTab"] { display: none !important; }
+                li > a[href*="?f=playable"] { display: none !important; }
+                a.button.is-small[href*="vft=4"][href*="vst=3"] { display: none !important; }
+                a.button.is-small[href*="vft=5"][href*="vst=3"] { display: none !important; }
+                /* LTX 破解属 VIP 功能，一并隐藏 */
+                a.button.is-small[href*="vft=7"][href*="vst=3"] { display: none !important; }
+                a.button.is-small[href*="vft=6"]:not([href*="vst"]) { display: none !important; }
+            `);
+            // 开启「评论与磁链增强」时，保留“更多短评需VIP或App查看”控件。
+            if (!config.loadReviews) {
+                styles.push('dt.review-item.more.has-text-link { display: none !important; }');
+            }
+        }
+
+        if (isPurifyFeatureEnabled('hideFooter')) {
+            styles.push('nav#footer.navbar { display: none !important; }');
+        }
+        if (isPurifyFeatureEnabled('hideFloatButtons')) {
+            styles.push('div.float-buttons { display: none !important; }');
+        }
+        if (isPurifyFeatureEnabled('hidePaymentLog')) {
+            styles.push('a[href="/users/transaction_logs"] { display: none !important; }');
+        }
+        if (isPurifyFeatureEnabled('hideVipLink')) {
+            styles.push('a[href="/plans"] { display: none !important; }');
+        }
+        if (isPurifyFeatureEnabled('hideFeedback')) {
+            styles.push('a[href="/feedbacks/new"] { display: none !important; }');
+        }
+        if (isPurifyFeatureEnabled('hideTheporndude')) {
+            styles.push('a[href="https://theporndude.com/zh"] { display: none !important; }');
+        }
+        if (isPurifyFeatureEnabled('hideTopNavExtras')) {
+            styles.push(`
+                nav.sub-header { display: none !important; }
+                div.top-meta { display: none !important; }
+            `);
+        }
+        if (isPurifyFeatureEnabled('hideSearchKeywords')) {
+            styles.push('div.search-recent-keywords { display: none !important; }');
+        }
+        if (isPurifyFeatureEnabled('hideMagnetSubmit')) {
+            styles.push(`
+                div.submit-magnet { display: none !important; }
+                a.navbar-item[href="/users/magnet_submissions"] { display: none !important; }
+            `);
+        }
+
+        // AI 入口依赖文案识别，先标记节点，再交给 CSS 隐藏；动态新增的导航项也会被处理。
+        const hideAiLink = isPurifyFeatureEnabled('hideAISexyGirlfriend');
+        document.querySelectorAll('a.navbar-item').forEach(a => {
+            const matched = (a.textContent || '').includes('AI色色女友');
+            if (matched && hideAiLink) a.setAttribute('data-javdb-purify-ai-link', 'true');
+            else if (a.hasAttribute('data-javdb-purify-ai-link')) a.removeAttribute('data-javdb-purify-ai-link');
+        });
+        styles.push('[data-javdb-purify-ai-link="true"] { display: none !important; }');
+
+        const css = styles.join('\n');
+        if (!instantPurifyStyle) {
+            instantPurifyStyle = document.createElement('style');
+            instantPurifyStyle.id = 'javdb-instant-purify-css';
+        }
+        if (instantPurifyStyle.textContent !== css) instantPurifyStyle.textContent = css;
+        const host = document.head || document.documentElement;
+        if (host && instantPurifyStyle.parentNode !== host) host.appendChild(instantPurifyStyle);
+    }
+
     function applyInstantPurifySettings() {
+        applyInstantPurifyCss();
         setPurifyElementsHidden(
             'nav.sub-header, div.top-meta',
             isPurifyFeatureEnabled('hideTopNavExtras')
@@ -1473,7 +1556,7 @@
             { key: 'retryButton', label: '显示重试按钮', desc: '显示手动重新翻译按钮（依赖「简体中文翻译」开关）' },
             { key: 'autoReload503', label: '503自动重载', desc: '检测到"503 Service Temporarily Unavailable"错误页时自动重载重试（限次防死循环）' },
             { key: 'downloadMark', label: '已下载标记', desc: '列表页封面添加✓标记按钮，并提供已下载列表（查看/添加/编辑/删除）' },
-            { key: 'loadReviews', label: '评论与磁链增强', desc: '补全原生短评用户名&具体发表时间、追加第三方评论，并隐藏"更多短评需VIP"提示，同时对磁链列表进行卡片化排版美化' },
+            { key: 'loadReviews', label: '评论与磁链增强', desc: '补全原生短评用户名&具体发表时间、追加第三方评论，并对磁链列表进行卡片化排版美化' },
             { key: 'loadRelated', label: '相关清单增强', desc: '在短评旁创建独立"相关清单"标签，通过API加载清单列表，支持分页加载' },
             { key: 'dialogOpenDetail', label: '弹窗方式打开页面', desc: '仅点击列表页「封面图片」时以居中弹窗(iframe)打开详情页；点击标题/日期等其他位置不受干预，Ctrl/⌘+点击仍在新标签页打开' },
             { key: 'hoverBigImg', label: '悬浮大图', desc: '鼠标悬停封面（影片列表/资讯卡片）时，浮动显示高清大图预览' },
@@ -4088,13 +4171,8 @@
     function injectStyles() {
         let styles = '';  
   
-        // 🚀 融合功能：开启“评论与磁链增强”时，隐藏 VIP 提示 + 短评与磁链独立美化
-        if (config.loadReviews) {
-            styles += `
-                /* 隐藏 JavDB 原生的 VIP 短评提示行 */
-                .review-item.more.has-text-link { display: none !important; }
-            `;
-        }
+        // “更多短评需VIP或App查看”控件由 hideVipItems 子选项控制；
+        // 开启 loadReviews 时按净化规则保留该控件，不在这里额外隐藏。
 
         // ================= 短评区专属美化 (严格限制作用域，绝不污染磁链) =================
         styles += `
@@ -7473,15 +7551,19 @@
                     setMsTranslationStatus(item, 'pending');
                     outcomes.set(item, { success: false, same: false, failed: false, hasTarget: false });
 
-                    const originalTitle = item.getAttribute('title');
+                    const isArticleCard = item.classList.contains('article-item');
+                    // 资讯卡片仅处理文章标题区域；不翻译卡片 title 属性或摘要/其他文案。
+                    const originalTitle = isArticleCard ? '' : item.getAttribute('title');
                     if (originalTitle && originalTitle.trim()) {
                         allTexts.push(originalTitle);
                         allNodeRefs.push({ type: 'title', item: item, original: originalTitle });
                         outcomes.get(item).hasTarget = true;
                     }
 
-                    const container = item.querySelector('.video-title, .article-title') || item;
-                    const nodesData = extractListItemText(container);
+                    const container = isArticleCard
+                        ? item.querySelector('.article-title')
+                        : (item.querySelector('.video-title') || item);
+                    const nodesData = container ? extractListItemText(container) : [];
                     for (const data of nodesData) {
                         const original = data.node.textContent || '';
                         allTexts.push(original);
@@ -7685,6 +7767,7 @@
         loadWatched();              // 读取已下载记录
         setupWatchedSync();         // 注册跨标签页同步
         injectStyles();
+        applyInstantPurifySettings();
         ensureMsStatusStyles();
         applyDevCoverBlur();
         if (config.developerModeEnabled) {
@@ -7789,6 +7872,10 @@
         }
     });
     
+    // 在 document-start 阶段先注入基于已保存配置的隐藏 CSS，避免刷新时短暂闪现。
+    loadConfig();
+    applyInstantPurifyCss();
+
     // 等待页面加载完成后初始化
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
