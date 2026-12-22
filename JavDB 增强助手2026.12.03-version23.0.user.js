@@ -7436,13 +7436,15 @@
     }
 
     // ---------- 批量翻译（Google 终极版：并发限流 + 风控验证弹窗 + 缓存防污染） ----------
-    async function msTranslateBatch(texts) {
+    async function msTranslateBatch(texts, options = {}) {
         if (!texts.length) {
             msTranslationDebug('request.batch_skipped', { reason: 'empty_input' });
             return [];
         }
 
         const cache = getMsCache();
+        const sourceLang = options && options.sourceLang ? options.sourceLang : 'auto';
+        const forceNetwork = !!(options && options.forceNetwork);
         const results = new Array(texts.length).fill(null);
         const uncachedTexts = [];
         const uncachedIndices = [];
@@ -7452,12 +7454,14 @@
             inputCount: texts.length,
             developerModeEnabled: !!config.developerModeEnabled,
             networkDictionaryEnabled: !!(config.developerModeEnabled && config.devUseNetworkDict),
+            sourceLang,
+            forceNetwork,
             cacheEntries: Object.keys(cache).filter(key => key !== '__version').length,
             inputTexts: texts
         });
 
         texts.forEach((text, i) => {
-            const localResult = (config.developerModeEnabled && config.devUseNetworkDict)
+            const localResult = (!forceNetwork && config.developerModeEnabled && config.devUseNetworkDict)
                 ? replaceWithMapping(text, activeTranslations)
                 : text;
             if (localResult !== text) {
@@ -7468,7 +7472,7 @@
                     sourceText: text,
                     translatedText: localResult
                 });
-            } else if (cache[text]) {
+            } else if (!forceNetwork && cache[text]) {
                 results[i] = cache[text];
                 cacheStats.cacheHits++;
                 msTranslationDebug('cache.hit_apply', {
@@ -7491,7 +7495,9 @@
         msTranslationDebug('cache.lookup_summary', {
             inputCount: texts.length,
             ...cacheStats,
-            requestCount: uncachedTexts.length
+            requestCount: uncachedTexts.length,
+            sourceLang,
+            forceNetwork
         });
 
         if (uncachedTexts.length === 0) {
@@ -7514,6 +7520,8 @@
         msTranslationDebug('request.plan', {
             inputCount: texts.length,
             uncachedCount: uncachedTexts.length,
+            sourceLang,
+            forceNetwork,
             chunkSize: CHUNK_SIZE,
             concurrencyLimit: 3,
             chunks: chunks.map((chunk, index) => ({
@@ -7525,16 +7533,19 @@
 
         // 单条请求（深度伪装 + 风控检测 + 单例弹窗）
         const translateOne = (text, meta = {}) => new Promise((resolve) => {
+            const requestUrl = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' +
+                encodeURIComponent(sourceLang) + '&tl=zh-CN&dt=t';
             msTranslationDebug('request.sent', {
                 ...meta,
+                sourceLang,
                 method: 'POST',
-                url: 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t',
+                url: requestUrl,
                 payloadLength: text.length,
                 requestText: text
             });
             GM_xmlhttpRequest({
                 method: 'POST',
-                url: 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t',
+                url: requestUrl,
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
@@ -7620,7 +7631,7 @@
 
         // 分块翻译（合并 + 拆分 + 防污染 + 逐条降级）
         const translateChunk = async ({ startIndex, items }, chunkIndex) => {
-            const chunkMeta = { chunkIndex, startIndex, itemCount: items.length };
+            const chunkMeta = { chunkIndex, startIndex, itemCount: items.length, sourceLang };
             msTranslationDebug('request.chunk_started', {
                 ...chunkMeta,
                 requestTexts: items,
@@ -8396,18 +8407,77 @@
                             continue;
                         }
                         if (translated.trim() === ref.original.trim()) {
-                            outcome.same = true;
-                            if (ref.type === 'attribute-title') outcome.attributeSame = true;
-                            else outcome.visibleSame = true;
-                            msTranslationDebug('result.rejected_as_same', {
-                                index: i,
-                                type: ref.type,
-                                sourceText: ref.original,
-                                translatedText: translated,
-                                itemHref: ref.item.getAttribute('href') || '',
-                                reason: 'identical_to_source'
-                            }, 'warn');
-                            continue;
+                            const hasJapaneseKana = /[\\u3040-\\u30ff\\u31f0-\\u31ff]/.test(ref.original);
+                            if (hasJapaneseKana) {
+                                msTranslationDebug('result.japanese_retry_started', {
+                                    index: i,
+                                    type: ref.type,
+                                    sourceText: ref.original,
+                                    itemHref: ref.item.getAttribute('href') || '',
+                                    reason: 'auto_detection_returned_source',
+                                    retrySourceLang: 'ja',
+                                    forceNetwork: true
+                                }, 'warn');
+                                const japaneseRetry = await msTranslateBatch([ref.original.trim()], {
+                                    sourceLang: 'ja',
+                                    forceNetwork: true
+                                });
+                                if (!config.translation || generation !== instantTranslationGeneration) {
+                                    msTranslationDebug('result.japanese_retry_aborted', {
+                                        index: i,
+                                        itemHref: ref.item.getAttribute('href') || '',
+                                        reason: 'translation_disabled_or_generation_changed'
+                                    });
+                                    return;
+                                }
+                                translated = japaneseRetry[0];
+                                msTranslationDebug('result.japanese_retry_received', {
+                                    index: i,
+                                    type: ref.type,
+                                    sourceText: ref.original,
+                                    translatedText: translated,
+                                    itemHref: ref.item.getAttribute('href') || '',
+                                    isNull: translated === null || translated === undefined || translated === '',
+                                    identicalToSource: !!translated && translated.trim() === ref.original.trim()
+                                });
+                                if (translated === null || translated === undefined || translated === '') {
+                                    outcome.failed = true;
+                                    msTranslationDebug('result.japanese_retry_failed', {
+                                        index: i,
+                                        type: ref.type,
+                                        sourceText: ref.original,
+                                        reason: 'explicit_ja_request_failed'
+                                    }, 'warn');
+                                    continue;
+                                }
+                                if (translated.trim() === ref.original.trim()) {
+                                    outcome.same = true;
+                                    if (ref.type === 'attribute-title') outcome.attributeSame = true;
+                                    else outcome.visibleSame = true;
+                                    msTranslationDebug('result.rejected_as_same', {
+                                        index: i,
+                                        type: ref.type,
+                                        sourceText: ref.original,
+                                        translatedText: translated,
+                                        itemHref: ref.item.getAttribute('href') || '',
+                                        reason: 'identical_after_explicit_ja_retry'
+                                    }, 'warn');
+                                    continue;
+                                }
+                            } else {
+                                outcome.same = true;
+                                if (ref.type === 'attribute-title') outcome.attributeSame = true;
+                                else outcome.visibleSame = true;
+                                msTranslationDebug('result.rejected_as_same', {
+                                    index: i,
+                                    type: ref.type,
+                                    sourceText: ref.original,
+                                    translatedText: translated,
+                                    itemHref: ref.item.getAttribute('href') || '',
+                                    reason: 'identical_to_source'
+                                }, 'warn');
+                                continue;
+                            }
                         }
 
                         translated = applySeasonPatterns(translated);
