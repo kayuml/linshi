@@ -3820,7 +3820,7 @@
                     }
                 }
 
-                if (directCandidate && await probeJavStoreImage(directCandidate)) return directCandidate;
+                if (directCandidate) return directCandidate;
 
                 // 第二优先级：对齐 JHS，仅将唯一一张番号匹配的 *_s.jpg 视为页面图片候选。
                 // 不再扫描页面全部 img，也不再把 /images/<hash>.jpg 误判成长缩略图。
@@ -3843,8 +3843,11 @@
                 }
 
                 if (screenshotCandidates.size === 1) {
+                    // 对齐 JHS：页面结构与番号已核验，直接交给最终 img 元素加载，
+                    // 不额外用 new Image() 预加载，避免预检误判有效的 JavStore 图片。
                     const imageUrl = [...screenshotCandidates.values()][0];
-                    if (await probeJavStoreImage(imageUrl)) return imageUrl;
+                    console.info('[JavDB增强助手] JavStore 命中番号匹配的 *_s.jpg，按 JHS 规则直接采用:', imageUrl);
+                    return imageUrl;
                 } else if (screenshotCandidates.size > 1) {
                     console.warn('[JavDB增强助手] JavStore 详情页存在多个无法唯一确认的截图，跳过:', candidate.url, screenshotCandidates.size);
                 } else {
