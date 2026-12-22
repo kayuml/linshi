@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         JAV-JHS
 // @namespace    JAV-JHS
-// @version      3.3.6.031
+// @version      3.3.6.035
 // @author       JAV-JHS
 // @description  Jav-鉴黄师 收藏、屏蔽、标记已下载; 屏蔽标签、屏蔽演员、同步收藏演员、新作品检测; 免VIP查看热播、Top250排行榜、Fc2ppv、可查看所有评论信息、相关清单; 支持云盘备份; 以图识图; 字幕搜索; JavDb|JavBus
 // @license      MIT
@@ -643,140 +643,212 @@ let StorageManager = class _StorageManager {
     }
 };
 
-const apiUrl = "https://jdforrepam.com/api";
+const apiHost = "https://jdforrepam.com";
 
-function buildSignature() {
-    const curr = Math.floor(Date.now() / 1e3), stored_sign = localStorage.getItem("jhs_jdsignature");
-    if (stored_sign) {
-        const parts = stored_sign.split(".");
-        if (3 === parts.length) {
-            if (curr - parseInt(parts[0]) <= 300) return stored_sign;
-        }
+const apiSigner = new class {
+    constructor() {
+        this.initRegisterDeviceId = "zgderkluz0";
+        this.initRegisterDeviceSecret = "e1184d85e8e82e466ecc6d6932462eeae0ef6856f15288222234d107b1f812b6";
+        this.nonceKey = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        this.userAgent = "Dart/3.14 (dart:io)";
+        this.textEncoder = new TextEncoder;
+        this._deviceCache = null;
+        this._devicePromise = null;
     }
-    const sign = `${curr}.lpw6vgqzsp.${md5(`${curr}71cf27bb3c0bcdf207b64abecddc970098c7421ee7203b9cdae54478478a199e7d5a6e1a57691123c1a931c057842fb73ba3b3c83bcd69c17ccf174081e3d8aa`)}`;
-    localStorage.setItem("jhs_jdsignature", sign);
-    return sign;
-}
-
-const _updateImgServer = originalStr => originalStr.replace(/https:\/\/.*?\/rhe951l4q/g, "https://c0.jdbstatic.com"), javDbApi = {
-    getReviews: async (movieId, pageNum = 1, pageSize = 20) => {
-        let url = `${apiUrl}/v1/movies/${movieId}/reviews`, headers = {
-            jdSignature: await buildSignature()
-        };
-        return (await gmHttp.get(url, {
-            page: pageNum,
-            sort_by: "hotly",
-            limit: pageSize
-        }, headers)).data.reviews;
-    },
-    searchMovie: async keyword => {
-        let url = `${apiUrl}/v2/search`, headers = {
-            "user-agent": "Dart/3.5 (dart:io)",
-            "accept-language": "zh-TW",
-            host: "jdforrepam.com",
-            jdsignature: await buildSignature()
-        }, params = {
-            q: keyword,
-            page: 1,
-            type: "movie",
-            limit: 1,
-            movie_type: "all",
-            from_recent: "false",
-            movie_filter_by: "all",
-            movie_sort_by: "relevance"
-        };
-        return (await gmHttp.get(url, params, headers)).data.movies;
-    },
-    searchMovieId: async carNum2 => {
-        const otherSitePlugin = window.pluginManager.getBean("OtherSitePlugin"), url = `${await otherSitePlugin.getJavDbUrl()}/search?q=${null == carNum2 ? void 0 : carNum2.trim()}`, html = await gmHttp.get(url), $dom = utils.htmlTo$dom(html), itemSelector = otherSitePlugin.getSelector("javdb").itemSelector, $boxList = $dom.find(itemSelector);
-        return otherSitePlugin.getBoxCarInfoList($boxList);
-    },
-    getMovieDetail: async movieId => {
-        let url = `${apiUrl}/v4/movies/${movieId}`, headers = {
-            jdSignature: await buildSignature()
-        };
-        const res = await gmHttp.get(url, null, headers);
-        if (!res.data) {
-            show.error("获取视频详情失败: " + res.message);
-            throw new Error(res.message);
-        }
-        const movie = res.data.movie, preview_images = movie.preview_images, imgList = [];
-        preview_images.forEach((item => {
-            const newSrc = _updateImgServer(item.large_url);
-            imgList.push(newSrc);
-        }));
+    bytesToHex(buf) {
+        let hex = "";
+        for (const byte of new Uint8Array(buf)) hex += byte.toString(16).padStart(2, "0");
+        return hex;
+    }
+    async digestSha256Hex(text) {
+        const encoded = this.textEncoder.encode(text), hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+        return this.bytesToHex(hashBuffer);
+    }
+    async createHmacHex(secret, canonical) {
+        const keyBytes = this.textEncoder.encode(secret), payloadBytes = this.textEncoder.encode(canonical), imported = await crypto.subtle.importKey("raw", keyBytes, {
+            name: "HMAC",
+            hash: "SHA-256"
+        }, !1, [ "sign" ]), rawSig = await crypto.subtle.sign("HMAC", imported, payloadBytes);
+        return this.bytesToHex(rawSig);
+    }
+    createRandomNonce(length = 24) {
+        const rnd = crypto.getRandomValues(new Uint8Array(length));
+        let out = "";
+        for (let i = 0; i < length; i++) out += this.nonceKey[rnd[i] % this.nonceKey.length];
+        return out;
+    }
+    splitUrlAndQuery(fullUrl) {
+        const parsed = new URL(fullUrl), rawQuery = parsed.search ? parsed.search.slice(1) : "";
         return {
-            movieId: movie.id,
-            actors: movie.actors,
-            duration: movie.duration,
-            title: movie.origin_title,
-            carNum: movie.number,
-            score: movie.score,
-            releaseDate: movie.release_date,
-            watchedCount: movie.watched_count,
-            imgList: imgList
+            path: parsed.pathname.startsWith("/api") ? parsed.pathname : `/api${parsed.pathname}`,
+            query: rawQuery
         };
-    },
-    related: async (movieId, page = 1, limit = 20) => {
-        let url = `${apiUrl}/v1/lists/related?movie_id=${movieId}&page=${page}&limit=${limit}`, headers = {
-            jdSignature: await buildSignature()
-        };
-        const res = await gmHttp.get(url, null, headers), dataList = [];
-        res.data.lists.forEach((item => {
-            dataList.push({
-                relatedId: item.id,
-                name: item.name,
-                movieCount: item.movies_count,
-                collectionCount: item.collections_count,
-                viewCount: item.views_count,
-                createTime: utils.formatDate(item.created_at)
-            });
-        }));
-        return dataList;
-    },
-    getMagnets: async movieId => {
-        let url = `${apiUrl}/v1/movies/${movieId}/magnets`, headers = {
-            jdSignature: await buildSignature()
-        };
-        return (await gmHttp.get(url, null, headers)).data.magnets;
-    },
-    playback: async (period = "daily", filter_by = "high_score") => {
-        let url = `${apiUrl}/v1/rankings/playback?period=${period}&filter_by=${filter_by}`, headers = {
-            jdSignature: await buildSignature()
-        };
-        return (await gmHttp.get(url, null, headers)).data.movies;
-    },
-    login: async (username, password) => {
-        let url = `${apiUrl}/v1/sessions?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}&device_uuid=04b9534d-5118-53de-9f87-2ddded77111e&device_name=iPhone&device_model=iPhone&platform=ios&system_version=17.4&app_version=official&app_version_number=1.9.29&app_channel=official`, headers = {
-            "user-agent": "Dart/3.5 (dart:io)",
-            "accept-language": "zh-TW",
-            "content-type": "multipart/form-data; boundary=--dio-boundary-2210433284",
-            jdsignature: await buildSignature()
-        };
-        return await gmHttp.post(url, null, headers);
-    },
-    top250: async (type = "all", type_value = "", page = 1, limit = 40) => {
-        let url = `${apiUrl}/v1/movies/top?start_rank=1&type=${type}&type_value=${type_value}&ignore_watched=false&page=${page}&limit=${limit}`, headers = {
-            "user-agent": "Dart/3.5 (dart:io)",
-            "accept-language": "zh-TW",
-            host: "jdforrepam.com",
-            authorization: "Bearer " + localStorage.getItem("jhs_appAuthorization"),
-            jdsignature: await buildSignature()
-        };
-        return await gmHttp.get(url, null, headers);
-    },
-    buildSignature: buildSignature,
-    removeSignature: () => {
-        localStorage.removeItem("jhs_jdsignature");
-    },
-    markDataListHtml: movies => {
-        let moviesHtml = "";
-        movies.forEach((movie => {
-            const newSrc = _updateImgServer(movie.cover_url);
-            moviesHtml += `\n            <div class="item" id="${movie.id}">\n                <a href="/v/${movie.id}" class="box" title="${movie.origin_title}">\n                    <div class="cover ">\n                        <img loading="lazy" src="${newSrc}" alt="">\n                    </div>\n                    <div class="video-title"><strong>${movie.number}</strong> ${movie.origin_title}</div>\n                    <div class="score" id="score_${movie.id}">\n                    </div>\n                    <div class="meta">\n                        ${movie.release_date}\n                    </div>\n                    <div class="tags has-addons">\n                       ${movie.has_cnsub ? '<span class="tag is-warning">含中字磁鏈</span>' : movie.magnets_count > 0 ? '<span class="tag is-success">含磁鏈</span>' : '<span class="tag is-info">无磁鏈</span>'}\n                       ${movie.new_magnets ? '<span class="tag is-info">今日新種</span>' : ""}\n                    </div>\n                </a>\n            </div>\n        `;
-        }));
-        return moviesHtml;
     }
+    async sign({method: method, path: path, query: query = "", body: body = "", secret: secret, deviceId: deviceId}) {
+        const ts = Math.floor(Date.now() / 1e3), nonce = this.createRandomNonce(), bodyHash = await this.digestSha256Hex(body ?? ""), canonical = [ "JD2", method.toUpperCase(), path, query, bodyHash, String(ts), nonce, deviceId ].join("\n"), sign = await this.createHmacHex(secret, canonical);
+        return {
+            "x-jd-device": deviceId,
+            "x-jd-ts": String(ts),
+            "x-jd-nonce": nonce,
+            "x-jd-sign": sign
+        };
+    }
+    _normalizeDevice(data) {
+        if (!data || "object" != typeof data) return null;
+        const device_id = String(data.device_id || "").trim(), device_secret = String(data.device_secret || "").trim();
+        return device_id && device_secret ? {
+            device_id: device_id,
+            device_secret: device_secret
+        } : null;
+    }
+    async registerDevice() {
+        const payload = {
+            platform: "android",
+            app_version: "official",
+            app_version_number: "1.9.44"
+        }, bodyForSign = JSON.stringify(payload), signHeaders = await this.sign({
+            method: "POST",
+            path: "/api/v2/devices",
+            query: "",
+            body: bodyForSign,
+            secret: this.initRegisterDeviceSecret,
+            deviceId: this.initRegisterDeviceId
+        });
+        console.debug("[JavDb-签名] 注册设备信息...");
+        const res = await gmHttp.post(`${apiHost}/api/v2/devices`, payload, {
+            ...signHeaders,
+            "x-jd-key": this.initRegisterDeviceId,
+            "user-agent": this.userAgent
+        });
+        if (!res || !res.success) throw new Error(`[JavDb-签名] 设备注册失败: ${(null == res ? void 0 : res.action) || ""} ${(null == res ? void 0 : res.message) || ""}`.trim());
+        const device = this._normalizeDevice(res.data);
+        if (!device) throw new Error("[JavDb-签名] 设备注册响应缺少 device_id / device_secret");
+        this._deviceCache = device;
+        (device => {
+            try {
+                localStorage.setItem("jhs_appDeviceData", JSON.stringify(device));
+            } catch (_) {}
+        })(device);
+        console.debug("[JavDb-签名] 设备注册成功", this._deviceCache);
+        return device;
+    }
+    async getDeviceInfo(forceRefresh = !1) {
+        if (!forceRefresh) {
+            if (this._deviceCache) return this._deviceCache;
+            const cached = this._normalizeDevice((() => {
+                try {
+                    const raw = localStorage.getItem("jhs_appDeviceData");
+                    return raw ? JSON.parse(raw) : null;
+                } catch (_) {
+                    return null;
+                }
+            })());
+            if (cached) {
+                this._deviceCache = cached;
+                return cached;
+            }
+        }
+        this._devicePromise || (this._devicePromise = this.registerDevice().finally((() => {
+            this._devicePromise = null;
+        })));
+        return this._devicePromise;
+    }
+    async getHeaders({method: method = "GET", url: url, body: body = "", needToken: needToken = !0} = {}) {
+        const device = await this.getDeviceInfo();
+        if (!device || !device.device_id || !device.device_secret) throw new Error("无法获取有效的设备信息");
+        const {path: path, query: query} = this.splitUrlAndQuery(url), headers = {
+            ...await this.sign({
+                method: method,
+                path: path,
+                query: query,
+                body: body,
+                secret: device.device_secret,
+                deviceId: device.device_id
+            }),
+            "user-agent": this.userAgent
+        }, token = needToken && localStorage.getItem("jhs_appAuthorization");
+        token && (headers.authorization = `Bearer ${token}`);
+        return headers;
+    }
+}, javDbApi_getReviews = async (movieId, pageNum = 1, pageSize = 20) => {
+    if ($(".navbar-item[href='/login']").length) {
+        show.error("请先登录");
+        return [];
+    }
+    if (!movieId) {
+        show.error("未传入作品id");
+        return [];
+    }
+    const startIndex = (pageNum - 1) * pageSize, startWebPage = Math.floor(startIndex / 10) + 1, endWebPage = Math.ceil((startIndex + pageSize) / 10), webPages = [];
+    for (let p = startWebPage; p <= endWebPage; p++) webPages.push(p);
+    const readSessionPage = key => {
+        try {
+            const raw = sessionStorage.getItem(key);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed : null;
+        } catch (_) {
+            return null;
+        }
+    }, pageMap = new Map, missingPages = [];
+    for (const p of webPages) {
+        const cached = readSessionPage(`web_reviews_page_${movieId}_${p}`);
+        (null == cached ? void 0 : cached.length) ? pageMap.set(p, cached) : missingPages.push(p);
+    }
+    if (missingPages.length) {
+        const otherSitePlugin = window.pluginManager.getBean("OtherSitePlugin"), javDbUrl = await otherSitePlugin.getJavDbUrl();
+        (await Promise.all(missingPages.map((async p => {
+            const html = await gmHttp.get(`${javDbUrl}/v/${movieId}/reviews/lastest?page=${p}`), $dom = utils.htmlTo$dom(html), list = [];
+            $dom.find("dl.review-items > dt.review-item").each(((_, el) => {
+                const $item = $(el), idMatch = ($item.attr("id") || "").match(/review-item-(\d+)/), $title = $item.find(".review-title"), $titleClone = $title.clone();
+                $titleClone.find(".report, .likes, .score-stars, .time").remove();
+                list.push({
+                    id: idMatch ? Number(idMatch[1]) : $item.attr("id") || "",
+                    username: $titleClone.text().replace(/\u00a0/g, " ").trim(),
+                    content: $item.find(".content").text().trim(),
+                    score: $title.find(".score-stars > i.icon-star").not(".gray").length,
+                    created_at: $title.find(".time").text().trim(),
+                    likes_count: parseInt($title.find(".likes .likes-count").text(), 10) || 0,
+                    liked: !1
+                });
+            }));
+            list.length && ((key, list) => {
+                try {
+                    sessionStorage.setItem(key, JSON.stringify(list));
+                } catch (_) {}
+            })(`web_reviews_page_${movieId}_${p}`, list);
+            return [ p, list ];
+        })))).forEach((([p, list]) => pageMap.set(p, list)));
+    }
+    const seen = new Set, offset = startIndex - 10 * (startWebPage - 1);
+    return webPages.flatMap((p => pageMap.get(p) || [])).filter((item => {
+        if (!item.id || seen.has(item.id)) return !1;
+        seen.add(item.id);
+        return !0;
+    })).slice(offset, offset + pageSize);
+}, javDbApi_searchMovieId = async carNum2 => {
+    const otherSitePlugin = window.pluginManager.getBean("OtherSitePlugin"), url = `${await otherSitePlugin.getJavDbUrl()}/search?q=${null == carNum2 ? void 0 : carNum2.trim()}`, html = await gmHttp.get(url), $dom = utils.htmlTo$dom(html), itemSelector = otherSitePlugin.getSelector("javdb").itemSelector, $boxList = $dom.find(itemSelector);
+    return otherSitePlugin.getBoxCarInfoList($boxList);
+}, javDbApi_related = async (movieId, page = 1, limit = 20) => {
+    const url = `${apiHost}/api/v1/lists/related?movie_id=${movieId}&page=${page}&limit=${limit}`, headers = await apiSigner.getHeaders({
+        method: "GET",
+        url: url
+    }), res = await gmHttp.get(url, null, headers), dataList = [];
+    res.data.lists.forEach((item => {
+        dataList.push({
+            relatedId: item.id,
+            name: item.name,
+            movieCount: item.movies_count,
+            collectionCount: item.collections_count,
+            viewCount: item.views_count,
+            createTime: utils.formatDate(item.created_at)
+        });
+    }));
+    return dataList;
+}, javDbApi_removeSignature = () => {
+    localStorage.removeItem("jhs_jdsignature");
+    localStorage.removeItem("jhs_appDeviceData");
+    apiSigner._deviceCache = null;
 };
 
 class Utils {
@@ -1062,9 +1134,6 @@ class Utils {
         const urlParts = url.split("#"), baseUrl = urlParts[0], hash = urlParts[1] ? `#${urlParts[1]}` : "", encodedValue = encodeURIComponent(String(value)), regex = new RegExp("([?&])" + key + "=.*?(&|$)", "i");
         let separator = -1 !== baseUrl.indexOf("?") ? "&" : "?";
         return baseUrl.match(regex) ? baseUrl.replace(regex, "$1" + key + "=" + encodedValue + "$2") + hash : baseUrl + separator + key + "=" + encodedValue + hash;
-    }
-    reBuildSignature() {
-        return javDbApi.buildSignature();
     }
     getResponsiveArea(defaultArea) {
         const screenWidth = window.innerWidth;
@@ -1734,7 +1803,7 @@ window.ImageHoverPreview = class {
             header.className = "console-logger-header";
             const title = document.createElement("div");
             title.className = "console-logger-title";
-            title.textContent = "JHS V3.3.6.031";
+            title.textContent = "JHS V3.3.6.035";
             const controls = document.createElement("div");
             controls.className = "console-logger-controls";
             this.maximizeBtn = document.createElement("button");
@@ -2429,7 +2498,7 @@ class DmmVideoFetcher {
             name: "无连字符关键词"
         } ], carNumLower = carNum2.toLowerCase();
         for (const attempt of keywordAttempts) {
-            const {keyword: keyword, name: name2} = attempt, currentTempCarNumLower = keyword.toLowerCase(), apiUrl2 = `https://api.dmm.com/affiliate/v3/ItemList?${new URLSearchParams({
+            const {keyword: keyword, name: name2} = attempt, currentTempCarNumLower = keyword.toLowerCase(), apiUrl = `https://api.dmm.com/affiliate/v3/ItemList?${new URLSearchParams({
                 api_id: "UrwskPfkqQ0DuVry2gYL",
                 affiliate_id: "10278-996",
                 output: "json",
@@ -2439,7 +2508,7 @@ class DmmVideoFetcher {
             }).toString()}`;
             let response;
             try {
-                response = await gmHttp.get(apiUrl2);
+                response = await gmHttp.get(apiUrl);
             } catch (e) {
                 clog.error(`API 请求失败，跳过 ${name2}:`, e);
                 continue;
@@ -2901,176 +2970,6 @@ class SubTitleCatPlugin extends BasePlugin {
     }
 }
 
-class Fc2Plugin extends BasePlugin {
-    getName() {
-        return "Fc2Plugin";
-    }
-    async initCss() {
-        return "\n            <style>\n                /* 弹层样式 */\n                .movie-detail-layer .layui-layer-title {\n                    font-size: 18px;\n                    color: #333;\n                    background: #f8f8f8;\n                }\n                \n                \n                /* 容器样式 */\n                .movie-detail-container {\n                    margin: 40px;\n                    height: 100%;\n                    background: #fff;\n                }\n                \n                .movie-poster-container {\n                    flex: 0 0 60%;\n                    padding: 15px;\n                }\n                \n                .right-box {\n                    flex: 1;\n                    padding: 20px;\n                    overflow-y: auto;\n                }\n                \n                /* 预告片iframe */\n                .movie-trailer {\n                    width: 100%;\n                    height: 100%;\n                    min-height: 400px;\n                    background: #000;\n                    border-radius: 4px;\n                }\n                \n                /* 电影信息样式 */\n                .movie-title {\n                    font-size: 24px;\n                    margin-bottom: 15px;\n                    color: #333;\n                }\n                \n                .movie-meta {\n                    margin-bottom: 20px;\n                    color: #666;\n                }\n                \n                .movie-meta span {\n                    margin-right: 15px;\n                }\n                \n                /* 演员列表 */\n                .actor-list {\n                    display: flex;\n                    flex-wrap: wrap;\n                    gap: 8px;\n                    margin-top: 10px;\n                }\n                \n                .actor-tag {\n                    padding: 4px 12px;\n                    background: #f0f0f0;\n                    border-radius: 15px;\n                    font-size: 12px;\n                    color: #555;\n                }\n                \n                /* 图片列表 */\n                .image-list {\n                    display: flex;\n                    flex-wrap: wrap;\n                    gap: 10px;\n                    margin-top: 10px;\n                }\n                \n                .movie-image-thumb {\n                    width: 120px;\n                    height: 80px;\n                    object-fit: cover;\n                    border-radius: 4px;\n                    cursor: pointer;\n                    transition: transform 0.3s;\n                }\n                \n                .movie-image-thumb:hover {\n                    transform: scale(1.05);\n                }\n                \n                /* 加载中和错误状态 */\n                .search-loading, .movie-error {\n                    padding: 40px;\n                    text-align: center;\n                    color: #999;\n                }\n                \n                .movie-error {\n                    color: #f56c6c;\n                }\n                \n                .fancybox-container{\n                    z-index:99999999\n                 }\n                 \n                 \n                 /* 错误提示样式 */\n                .movie-not-found, .movie-error {\n                    text-align: center;\n                    padding: 30px;\n                    color: #666;\n                }\n                \n                .movie-not-found h3, .movie-error h3 {\n                    color: #f56c6c;\n                    margin: 15px 0;\n                }\n                \n                .icon-warning, .icon-error {\n                    font-size: 50px;\n                    color: #e6a23c;\n                }\n                \n                .icon-error {\n                    color: #f56c6c;\n                }\n                \n                .fc2-movie-panel-info .panel-block {\n                    padding: 0 !important;\n                }\n            </style>\n        ";
-    }
-    handle() {}
-    openFc2Dialog(movieId, carNum2, href) {
-        let tempCarNum = carNum2.replace("FC2-", "");
-        if (href.includes("123av")) {
-            this.getBean("Fc2By123AvPlugin").open123AvFc2Dialog(carNum2, href);
-            return;
-        }
-        layer.open({
-            type: 1,
-            title: carNum2,
-            content: '\n            <div class="movie-detail-container">\n                \x3c!--<div class="movie-poster-container">\n                    <iframe class="movie-trailer" frameborder="0" allowfullscreen scrolling="no"></iframe>\n                </div>--\x3e\n               \x3c!-- <div class="right-box">--\x3e\n                    <div class="movie-info-container">\n                        <div class="search-loading">加载中...</div>\n                    </div>\n                    \n                    <div class="movie-panel-info fc2-movie-panel-info" style="margin-top:20px"><strong>第三方资源: </strong></div>\n                    \n                    <div style="margin: 30px 0">\n                        <a id="filterBtn" class="menu-btn" style="background-color:#de3333"><span>🚫 屏蔽</span></a>\n                        <a id="favoriteBtn" class="menu-btn" style="background-color:#25b1dc"><span>⭐ 收藏</span></a>\n                        <a id="hasDownBtn" class="menu-btn" style="background-color:#7bc73b"><span>📥️ 已下载</span></a>\n                        <a id="hasWatchBtn" class="menu-btn" style="background-color:#d7a80c;"><span>🔍 已观看</span></a>\n                        \n                        <a id="search-subtitle-btn" class="menu-btn fr-btn" style="background:linear-gradient(to bottom, #8d5656, rgb(196,159,91))">\n                            <span>字幕 (SubTitleCat)</span>\n                        </a>\n                        <a id="xunLeiSubtitleBtn" class="menu-btn fr-btn" style="background:linear-gradient(to left, #375f7c, #2196F3)">\n                            <span>字幕 (迅雷)</span>\n                        </a>\n                        <a id="magnetSearchBtn" class="menu-btn fr-btn" style="width: 120px; background: linear-gradient(to right, rgb(245,140,1), rgb(84,161,29)); color: white; text-align: center; padding: 8px 0;">\n                            <span>磁力搜索</span>\n                        </a>\n                    </div>\n                    <div class="message video-panel" style="margin-top:20px">\n                        <div id="magnets-content" class="magnet-links" style="margin: 0 0.75rem">\n                            <div class="search-loading">加载中...</div>\n                        </div>\n                    </div>\n                    <div id="reviews-content">\n                    </div>\n                    <div id="related-content">\n                    </div>\n                    <span id="data-actress" style="display: none"></span>\n                \x3c!--</div>--\x3e\n            </div>\n        ',
-            area: utils.getResponsiveArea([ "70%", "90%" ]),
-            skin: "movie-detail-layer",
-            scrollbar: !1,
-            success: (layero, index) => {
-                this.loadData(movieId, carNum2);
-                $("#favoriteBtn").on("click", (async event => {
-                    const actress = $("#data-actress").text(), publishTime = $("#data-releaseDate").text();
-                    await storageManager.saveCar({
-                        carNum: carNum2,
-                        url: href,
-                        names: actress,
-                        actionType: Status_FAVORITE,
-                        publishTime: publishTime
-                    });
-                    window.refresh();
-                    layer.closeAll();
-                }));
-                $("#filterBtn").on("click", (event => {
-                    utils.q(event, `是否屏蔽${carNum2}?`, (async () => {
-                        const actress = $("#data-actress").text(), publishTime = $("#data-releaseDate").text();
-                        await storageManager.saveCar({
-                            carNum: carNum2,
-                            url: href,
-                            names: actress,
-                            actionType: Status_FILTER,
-                            publishTime: publishTime
-                        });
-                        window.refresh();
-                        layer.closeAll();
-                        window.location.href.includes("collection_codes?movieId") && utils.closePage();
-                    }));
-                }));
-                $("#hasDownBtn").on("click", (async event => {
-                    const actress = $("#data-actress").text(), publishTime = $("#data-releaseDate").text();
-                    await storageManager.saveCar({
-                        carNum: carNum2,
-                        url: href,
-                        names: actress,
-                        actionType: Status_HAS_DOWN,
-                        publishTime: publishTime
-                    });
-                    window.refresh();
-                    layer.closeAll();
-                }));
-                $("#hasWatchBtn").on("click", (async event => {
-                    const actress = $("#data-actress").text(), publishTime = $("#data-releaseDate").text();
-                    await storageManager.saveCar({
-                        carNum: carNum2,
-                        url: href,
-                        names: actress,
-                        actionType: Status_HAS_WATCH,
-                        publishTime: publishTime
-                    });
-                    window.refresh();
-                    layer.closeAll();
-                }));
-                $("#search-subtitle-btn").on("click", (event => utils.openPage(`https://subtitlecat.com/index.php?search=${carNum2}`, carNum2, !1, event)));
-                $("#xunLeiSubtitleBtn").on("click", (() => this.getBean("DetailPageButtonPlugin").searchXunLeiSubtitle(carNum2)));
-                $("#magnetSearchBtn").on("click", (() => {
-                    let magnetHub = this.getBean("MagnetHubPlugin").createMagnetHub(carNum2);
-                    layer.open({
-                        type: 1,
-                        title: "磁力搜索",
-                        content: '<div id="magnetHubBox"></div>',
-                        area: utils.getResponsiveArea([ "60%", "80%" ]),
-                        scrollbar: !1,
-                        success: () => {
-                            $("#magnetHubBox").append(magnetHub);
-                        }
-                    });
-                }));
-                this.getBean("OtherSitePlugin").loadOtherSite(tempCarNum, carNum2).then();
-                utils.setupEscClose(index);
-            },
-            end() {
-                window.location.href.includes("collection_codes?movieId") && utils.closePage();
-            }
-        });
-    }
-    loadData(movieId, carNum2) {
-        let tempCarNum = carNum2.replace("FC2-", "");
-        this.handleMovieDetail(movieId);
-        this.handleLongImg(tempCarNum);
-        this.handleMagnets(movieId);
-        this.getBean("ReviewPlugin").showReview(movieId, $("#reviews-content")).then();
-        this.getBean("RelatedPlugin").showRelated($("#related-content"), movieId).then();
-    }
-    handleMovieDetail(movieId) {
-        javDbApi.getMovieDetail(movieId).then((res => {
-            const actors = res.actors || [], imgList = res.imgList || [];
-            let actorsHtml = "";
-            if (actors.length > 0) {
-                let actress = "";
-                for (let i = 0; i < actors.length; i++) {
-                    let actor = actors[i];
-                    actorsHtml += `<span class="actor-tag"><a href="/actors/${actor.id}" target="_blank">${actor.name}</a></span>`;
-                    0 === actor.gender && (actress += actor.name + " ");
-                }
-                $("#data-actress").text(actress);
-            } else actorsHtml = '<span class="no-data">暂无演员信息</span>';
-            let imagesHtml = "";
-            imagesHtml = Array.isArray(imgList) && imgList.length > 0 ? imgList.map(((img, index) => `\n                <a href="${img}" data-fancybox="movie-gallery" data-caption="剧照 ${index + 1}">\n                    <img src="${img}" class="movie-image-thumb"  alt=""/>\n                </a>\n            `)).join("") : '<div class="no-data">暂无剧照</div>';
-            $(".movie-info-container").html(`\n                <h3 class="movie-title"><strong class="current-title">${res.title || "无标题"}</strong></h3>\n                <div class="movie-meta">\n                    <span><strong>番号: </strong>${res.carNum || "未知"}</span>\n                    <span><strong>年份: </strong>${res.releaseDate || "未知"}</span>\n                    <span><strong>评分: </strong>${res.score || "无"}</span>\n                    <span><strong>时长: </strong>${res.duration + " m" || "无"}</span>\n                </div>\n                <div class="movie-meta">\n                    <span>\n                        <strong>站点: </strong>\n                        <a href="https://fc2ppvdb.com/articles/${res.carNum.replace("FC2-", "")}" target="_blank">fc2ppvdb</a>\n                        <a style="margin-left: 5px;" href="https://adult.contents.fc2.com/article/${res.carNum.replace("FC2-", "")}/" target="_blank">fc2电子市场</a>\n                    </span>\n                </div>\n                <div class="movie-actors">\n                    <div class="actor-list"><strong>主演: </strong>${actorsHtml}</div>\n                </div>\n                <div class="movie-gallery" style="margin-top:10px">\n                    <strong>剧照: </strong>\n                    <div class="image-list">${imagesHtml}</div>\n                </div>\n                <div id="data-releaseDate" style="display: none">${res.releaseDate || ""}</div>\n            `);
-            this.getBean("TranslatePlugin").translate(res.carNum, !1).then();
-        })).catch((err => {
-            console.error(err);
-            $(".movie-info-container").html(`\n                <div class="movie-error">加载失败: ${err.message}</div>\n            `);
-        }));
-    }
-    handleLongImg(carNum2) {
-        utils.loopDetector((() => $(".movie-gallery .image-list").length > 0), (async () => {
-            $(".movie-gallery .image-list").prepend(' <a class="tile-item screen-container" style="overflow:hidden;max-height: 150px;max-width:150px; text-align:center;"><div style="margin-top: 50px;color: #000;cursor: auto">正在加载缩略图</div></a> ');
-            const screenShotPlugin = this.getBean("ScreenShotPlugin"), imgUrl = await screenShotPlugin.getScreenshot(carNum2);
-            imgUrl && await screenShotPlugin.addImg("缩略图", imgUrl);
-        }));
-    }
-    handleMagnets(movieId) {
-        javDbApi.getMagnets(movieId).then((magnetList => {
-            let magnetsHtml = "";
-            if (magnetList.length > 0) for (let i = 0; i < magnetList.length; i++) {
-                let magnet = magnetList[i], oddClass = "";
-                i % 2 == 0 && (oddClass = "odd");
-                magnetsHtml += `\n                        <div class="item columns is-desktop ${oddClass}">\n                            <div class="magnet-name column is-four-fifths">\n                                <a href="magnet:?xt=urn:btih:${magnet.hash}" title="右鍵點擊並選擇「複製鏈接地址」">\n                                    <span class="name">${magnet.name}</span>\n                                    <br>\n                                    <span class="meta">\n                                        ${(magnet.size / 1024).toFixed(2)}GB, ${magnet.files_count}個文件 \n                                     </span>\n                                    <br>\n                                    <div class="tags">\n                                        ${magnet.hd ? '<span class="tag is-primary is-small is-light">高清</span>' : ""}\n                                        ${magnet.cnsub ? '<span class="tag is-warning is-small is-light">字幕</span>' : ""}\n                                    </div>\n                                </a>\n                            </div>\n                            <div class="buttons column">\n                                <button class="button is-info is-small copy-to-clipboard" data-clipboard-text="magnet:?xt=urn:btih:${magnet.hash}" type="button">&nbsp;複製&nbsp;</button>\n                            </div>\n                            <div class="date column"><span class="time">${magnet.created_at}</span></div>\n                        </div>\n                    `;
-            } else magnetsHtml = '<span class="no-data">暂无磁力信息</span>';
-            $("#magnets-content").html(magnetsHtml);
-            $(".buttons button[data-clipboard-text*='magnet:']").each(((i, el) => {
-                $(el).parent().append($("<button>").text("115离线下载").addClass("button is-info is-small").click((async event => {
-                    event.stopPropagation();
-                    event.preventDefault();
-                    let loadObj = loading();
-                    try {
-                        await this.getBean("WangPan115TaskPlugin").handleAddTask($(el).attr("data-clipboard-text"));
-                    } catch (e) {
-                        show.error("发生错误:" + e);
-                        console.error(e);
-                    } finally {
-                        loadObj.close();
-                    }
-                })));
-            }));
-        })).catch((err => {
-            console.error(err);
-            $("#magnets-content").html(`\n                <div class="movie-error">加载失败: ${err.message}</div>\n            `);
-        }));
-    }
-    async openFc2Page(movieId, carNum2, url) {
-        const otherSitePlugin = this.getBean("OtherSitePlugin");
-        await otherSitePlugin.getJavDbUrl();
-        window.open(url);
-    }
-}
-
 class HighlightMagnetPlugin extends BasePlugin {
     getName() {
         return "HighlightMagnetPlugin";
@@ -3083,7 +2982,7 @@ class HighlightMagnetPlugin extends BasePlugin {
         if (!isJavDb) return;
         let magnetNameList = $("#magnets-content .name");
         if (0 === magnetNameList.length) return;
-        const HIGH_QUALITY_KEYWORDS = [ "4k", "-c", "-u", "-uc" ];
+        const HIGH_QUALITY_KEYWORDS = [ "4k", "-c", "-u", "-uc", "ltx", "jasna" ];
         let hasHighQuality = !1;
         magnetNameList.each(((_, el) => {
             const $el = $(el), text = $el.text().toLowerCase(), isHighQuality = HIGH_QUALITY_KEYWORDS.some((keyword => text.includes(keyword)));
@@ -3290,254 +3189,6 @@ class ActressInfoPlugin extends BasePlugin {
             braSize: $dom.find('th:contains("ブラサイズ")').next("td").contents().first().text().trim(),
             url: url
         };
-    }
-}
-
-class HitShowPlugin extends BasePlugin {
-    constructor() {
-        super();
-        __publicField(this, "$contentBox", $(".section .container"));
-    }
-    getName() {
-        return "HitShowPlugin";
-    }
-    handle() {}
-    hookPage() {
-        let $h2 = $("h2.section-title");
-        $h2.contents().first().replaceWith("热播");
-        $h2.css("marginBottom", "0");
-        $(".empty-message").remove();
-        $(".section .container .box").remove();
-        $("#sort-toggle-btn").remove();
-        this.$contentBox.append('<div class="tool-box" style="margin-top: 10px"></div>');
-        this.$contentBox.append('<div class="movie-list h cols-4 vcols-8" style="margin-top: 10px"></div>');
-    }
-    async handlePlayback() {
-        if (!window.location.href.includes("handlePlayback=1")) return;
-        let period = new URLSearchParams(window.location.search).get("period");
-        this.toolBar(period);
-        this.hookPage();
-        let $movieBox = $(".movie-list");
-        $movieBox.html("");
-        let loadObj = loading();
-        try {
-            const movies = await javDbApi.playback(period);
-            let moviesHtml = javDbApi.markDataListHtml(movies);
-            $movieBox.html(moviesHtml);
-        } catch (e) {
-            clog.error("发生错误:", e);
-        } finally {
-            loadObj.close();
-        }
-    }
-    toolBar(period) {
-        let conditionHtml = `\n            <div class="button-group" style="margin-top:18px">\n                <div class="buttons has-addons" id="conditionBox">\n                    <a style="padding:18px 18px !important;" class="button is-small ${"daily" === period ? "is-info" : ""}" href="/search_advanced?handlePlayback=1&period=daily">日榜</a>\n                    <a style="padding:18px 18px !important;" class="button is-small ${"weekly" === period ? "is-info" : ""}" href="/search_advanced?handlePlayback=1&period=weekly">周榜</a>\n                    <a style="padding:18px 18px !important;" class="button is-small ${"monthly" === period ? "is-info" : ""}" href="/search_advanced?handlePlayback=1&period=monthly">月榜</a>\n                </div>\n            </div>\n        `;
-        this.$contentBox.append(conditionHtml);
-    }
-    getStarRating(score) {
-        let stars = "";
-        const fullStars = Math.floor(score);
-        for (let i = 0; i < fullStars; i++) stars += '<i class="icon-star"></i>';
-        for (let i = 0; i < 5 - fullStars; i++) stars += '<i class="icon-star gray"></i>';
-        return stars;
-    }
-    loadScore(movies) {
-        if (0 === movies.length) return;
-        (async () => {
-            for (const movie of movies) try {
-                const movieId = movie.id;
-                if (!$(`#score_${movieId}`).length) return;
-                if ($(`#${movieId}`).is(":hidden")) continue;
-                const cacheData = localStorage.getItem("jhs_score_info") ? JSON.parse(localStorage.getItem("jhs_score_info")) : {}, cached = cacheData[movieId];
-                if (cached) {
-                    this.appendScoreHtml(movieId, cached);
-                    continue;
-                }
-                for (;!document.hasFocus(); ) await new Promise((r => setTimeout(r, 500)));
-                const res = await javDbApi.getMovieDetail(movieId);
-                let score = res.score, watchedCount = res.watchedCount, html = `\n                        <span class="value">\n                            <span class="score-stars">${this.getStarRating(score)}</span> \n                            &nbsp; ${score}分，由${watchedCount}人評價\n                        </span>\n                    `;
-                this.appendScoreHtml(movieId, html);
-                cacheData[movieId] = html;
-                localStorage.setItem("jhs_score_info", JSON.stringify(cacheData));
-                await new Promise((r => setTimeout(r, 500)));
-            } catch (err) {
-                clog.error(`🚨 解析评分数据失败 | 编号: ${movie.number}\n`, `错误详情: ${err.message}\n`, err.stack ? `调用栈:\n${err.stack}` : "");
-            }
-        })();
-    }
-    appendScoreHtml(movieId, scoreHtml) {
-        let $scoreBox = $(`#score_${movieId}`);
-        $scoreBox.length && "" === $scoreBox.html().trim() && $scoreBox.slideUp(0, (function() {
-            $(this).html(scoreHtml).slideDown(500);
-        }));
-    }
-}
-
-class TOP250Plugin extends BasePlugin {
-    constructor() {
-        super();
-        __publicField(this, "has_cnsub", "");
-        __publicField(this, "$contentBox", $(".section .container"));
-        __publicField(this, "movies", []);
-    }
-    getName() {
-        return "TOP250Plugin";
-    }
-    handle() {}
-    hookPage() {
-        $("h2.section-title").contents().first().replaceWith("Top250");
-        $(".empty-message").remove();
-        $(".section .container .box").remove();
-        $("#sort-toggle-btn").remove();
-        this.$contentBox.append('<div class="tool-box" style="margin-top: 10px"></div>');
-        this.$contentBox.append('<div class="movie-list h cols-4 vcols-8" style="margin-top: 10px"></div>');
-        this.renderPagination();
-    }
-    renderPagination() {
-        const urlParams = new URLSearchParams(window.location.search);
-        let currentPage = parseInt(urlParams.get("page")) || 1;
-        this.$contentBox.append((page => {
-            const isNextDisabled = page >= 5;
-            let paginationListHTML = "";
-            for (let i = 1; i <= 5; i++) {
-                paginationListHTML += `<li><a class="pagination-link ${page === i ? "is-current" : ""}" data-page="${i}">${i}</a></li>`;
-            }
-            return `\n                <nav class="pagination">\n                    <a class="pagination-previous ${page <= 1 ? "do-hide" : ""}" data-page="${page - 1}">上一頁</a>\n                    <a class="pagination-next ${isNextDisabled ? "do-hide" : ""}" data-page="${page + 1}">下一頁</a>\n                    \n                    <ul class="pagination-list">\n                        ${paginationListHTML}\n                    </ul>\n                </nav>\n            `;
-        })(currentPage));
-        this.$contentBox.on("click", ".pagination-link, .pagination-previous, .pagination-next", (event => {
-            event.preventDefault();
-            const newPage = parseInt($(event.currentTarget).data("page"));
-            !isNaN(newPage) && newPage > 0 && (newPage => {
-                urlParams.set("page", newPage);
-                window.history.pushState({}, "", "?" + urlParams.toString());
-                window.location.reload();
-            })(newPage);
-        }));
-    }
-    async handleTop() {
-        if (!window.location.href.includes("handleTop=1")) return;
-        const urlParams = new URLSearchParams(window.location.search);
-        let type = urlParams.get("handleType") || "all", type_value = urlParams.get("type_value") || "";
-        this.has_cnsub = urlParams.get("has_cnsub") || "";
-        let page = urlParams.get("page") || 1;
-        this.toolBar(type, type_value, page);
-        this.hookPage();
-        let $movieBox = $(".movie-list");
-        $movieBox.html("");
-        let loadObj = loading();
-        try {
-            const res = await javDbApi.top250(type, type_value, page, 50);
-            let successFlag = res.success, message = res.message, action = res.action;
-            if (1 === successFlag) {
-                let dataList = res.data.movies;
-                if (0 === dataList.length) {
-                    show.error("无数据");
-                    loadObj.close();
-                    return;
-                }
-                this.movies = dataList;
-                const filter_movies = dataList.filter((item => "1" === this.has_cnsub ? item.has_cnsub : "0" !== this.has_cnsub || !item.has_cnsub));
-                let moviesHtml = javDbApi.markDataListHtml(filter_movies);
-                $movieBox.html(moviesHtml);
-            } else {
-                clog.error(res);
-                $movieBox.html(`<h3>${message}</h3>`);
-                show.error(message);
-                if ("JWTVerificationError" === action) {
-                    await localStorage.removeItem("jhs_appAuthorization");
-                    await this.checkLogin(null, new URLSearchParams(window.location.search));
-                }
-            }
-        } catch (e) {
-            clog.error("发生错误:", e);
-        } finally {
-            loadObj.close();
-        }
-    }
-    toolBar(type, type_value, currentPage) {
-        "5" === currentPage.toString() && $(".pagination-next").remove();
-        $(".pagination-ellipsis").closest("li").remove();
-        $(".pagination-list li a").each((function() {
-            parseInt($(this).text()) > 5 && $(this).closest("li").remove();
-        }));
-        let yearHtml = "";
-        for (let year = (new Date).getFullYear(); year >= 2008; year--) yearHtml += `\n                <a style="padding:18px 18px !important;" \n                   class="button is-small ${type_value === year.toString() ? "is-info" : ""}" \n                   href="/search_advanced?handleTop=1&handleType=year&type_value=${year}&has_cnsub=${this.has_cnsub}">\n                  ${year}\n                </a>\n            `;
-        let conditionHtml = `\n            <div class="button-group">\n                <div class="buttons has-addons" id="conditionBox" style="margin-bottom: 0!important;">\n                    <a style="padding:18px 18px !important;" class="button is-small ${"all" === type ? "is-info" : ""}" href="/search_advanced?handleTop=1&handleType=all&type_value=&has_cnsub=${this.has_cnsub}">全部</a>\n                    <a style="padding:18px 18px !important;" class="button is-small ${"0" === type_value ? "is-info" : ""}" href="/search_advanced?handleTop=1&handleType=video_type&type_value=0&has_cnsub=${this.has_cnsub}">有码</a>\n                    <a style="padding:18px 18px !important;" class="button is-small ${"1" === type_value ? "is-info" : ""}" href="/search_advanced?handleTop=1&handleType=video_type&type_value=1&has_cnsub=${this.has_cnsub}">无码</a>\n                    <a style="padding:18px 18px !important;" class="button is-small ${"2" === type_value ? "is-info" : ""}" href="/search_advanced?handleTop=1&handleType=video_type&type_value=2&has_cnsub=${this.has_cnsub}">欧美</a>\n                    <a style="padding:18px 18px !important;" class="button is-small ${"3" === type_value ? "is-info" : ""}" href="/search_advanced?handleTop=1&handleType=video_type&type_value=3&has_cnsub=${this.has_cnsub}">Fc2</a>\n                    \n                    <a style="padding:18px 18px !important;margin-left: 50px" class="button is-small ${"1" === this.has_cnsub ? "is-info" : ""}" data-cnsub-value="1">含中字磁鏈</a>\n                    <a style="padding:18px 18px !important;" class="button is-small ${"0" === this.has_cnsub ? "is-info" : ""}" data-cnsub-value="0">无字幕</a>\n                    <a style="padding:18px 18px !important;" class="button is-small" data-cnsub-value="">重置</a>\n                </div>\n                \n                <div class="buttons has-addons" id="conditionBox">\n                    ${yearHtml}\n                </div>\n            </div>\n        `;
-        this.$contentBox.append(conditionHtml);
-        $("a[data-cnsub-value]").on("click", (event => {
-            const cnsubValue = $(event.currentTarget).data("cnsub-value");
-            this.has_cnsub = cnsubValue.toString();
-            $("a[data-cnsub-value]").removeClass("is-info");
-            $(event.currentTarget).addClass("is-info");
-            $(".toolbar a.button").not("[data-cnsub-value]").each(((index, element) => {
-                const $link = $(element), url = new URL($link.attr("href"), window.location.origin);
-                url.searchParams.set("has_cnsub", cnsubValue);
-                $link.attr("href", url.toString());
-            }));
-            const filter_movies = this.movies.filter((item => "1" === this.has_cnsub ? item.has_cnsub : "0" !== this.has_cnsub || !item.has_cnsub));
-            let moviesHtml = javDbApi.markDataListHtml(filter_movies);
-            $(".movie-list").html(moviesHtml);
-        }));
-    }
-    async checkLogin(event, urlParams) {
-        if (!localStorage.getItem("jhs_appAuthorization")) {
-            show.error("该类别依赖移动端接口，请先完成登录");
-            this.openLoginDialog();
-            return;
-        }
-        let type = "all", type_value = "", t = urlParams.get("t") || "";
-        if (/^y\d+$/.test(t)) {
-            type = "year";
-            type_value = t.substring(1);
-        } else if ("" !== t) {
-            type = "video_type";
-            type_value = t;
-        }
-        let url = `/search_advanced?handleTop=1&handleType=${type}&type_value=${type_value}`;
-        event && (event.ctrlKey || event.metaKey) ? GM_openInTab(window.location.origin + url, {
-            insert: 0
-        }) : window.location.href = url;
-    }
-    openLoginDialog() {
-        layer.open({
-            type: 1,
-            title: "JavDB",
-            closeBtn: 1,
-            area: [ "360px", "auto" ],
-            shadeClose: !1,
-            content: '\n                <div style="padding: 30px; font-family: \'Helvetica Neue\', Arial, sans-serif;">\n                    <div style="margin-bottom: 25px;">\n                        <input type="text" id="username" name="username" \n                            style="width: 100%; padding: 12px 15px; border: 1px solid #e0e0e0; border-radius: 4px; \n                                   box-sizing: border-box; transition: all 0.3s; font-size: 14px;\n                                   background: #f9f9f9; color: #333;"\n                            placeholder="用户名 | 邮箱"\n                            onfocus="this.style.borderColor=\'#4a8bfc\'; this.style.background=\'#fff\'"\n                            onblur="this.style.borderColor=\'#e0e0e0\'; this.style.background=\'#f9f9f9\'">\n                    </div>\n                    \n                    <div style="margin-bottom: 15px;">\n                        <input type="password" id="password" name="password" \n                            style="width: 100%; padding: 12px 15px; border: 1px solid #e0e0e0; border-radius: 4px; \n                                   box-sizing: border-box; transition: all 0.3s; font-size: 14px;\n                                   background: #f9f9f9; color: #333;"\n                            placeholder="密码"\n                            onfocus="this.style.borderColor=\'#4a8bfc\'; this.style.background=\'#fff\'"\n                            onblur="this.style.borderColor=\'#e0e0e0\'; this.style.background=\'#f9f9f9\'">\n                    </div>\n                    \n                    <button id="loginBtn" \n                            style="width: 100%; padding: 12px; background: #4a8bfc; color: white; \n                                   border: none; border-radius: 4px; font-size: 15px; cursor: pointer;\n                                   transition: background 0.3s;"\n                            onmouseover="this.style.background=\'#3a7be0\'"\n                            onmouseout="this.style.background=\'#4a8bfc\'">\n                        登录\n                    </button>\n                </div>\n            ',
-            success: (layero, index) => {
-                $("#loginBtn").click((function() {
-                    const username = $("#username").val(), password = $("#password").val();
-                    if (!username || !password) {
-                        show.error("请输入用户名和密码");
-                        return;
-                    }
-                    let loadObj = loading();
-                    javDbApi.login(username, password).then((async res => {
-                        let success = res.success;
-                        if (0 === success) show.error(res.message); else {
-                            if (1 !== success) {
-                                clog.error("登录失败", res);
-                                throw new Error(res.message);
-                            }
-                            {
-                                let token = res.data.token;
-                                await localStorage.setItem("jhs_appAuthorization", token);
-                                show.ok("登录成功");
-                                layer.close(index);
-                                window.location.href = "/search_advanced?handleTop=1&period=daily";
-                            }
-                        }
-                    })).catch((err => {
-                        clog.error("登录异常:", err);
-                        show.error(err.message);
-                    })).finally((() => {
-                        loadObj.close();
-                    }));
-                }));
-            }
-        });
     }
 }
 
@@ -4749,13 +4400,7 @@ class HistoryPlugin extends BasePlugin {
             }
             utils.openPage(data.url, data.carNum, !1, event);
         }
-        if (isJavBus) {
-            let url = data.url;
-            if (url.includes("javdb")) if (data.carNum.includes("FC2-")) {
-                const movieId = this.parseMovieId(url);
-                await this.getBean("Fc2Plugin").openFc2Page(movieId, data.carNum, url);
-            } else window.open(url, "_blank"); else utils.openPage(data.url, data.carNum, !1, event);
-        }
+        isJavBus && utils.openPage(data.url, data.carNum, !1, event);
     }
     async editRecord(item) {
         const initialCarNum = item.carNum, initialNames = item.names || "", initialUrl = item.url || "", initialStatus = item.status, initialRemark = item.remark || "", textareaStyle = "width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; min-height: 60px; overflow-y: hidden;", inputStyle = "width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px;", editFormHtml = `\n            <div style="padding: 20px;">\n                <div style="margin-bottom: 15px;">\n                    <label style="display: block; margin-bottom: 5px; font-weight: bold;">番号:</label>\n                    <input type="text" id="edit-carNum" value="${initialCarNum}" style="${inputStyle} background-color: #f0f0f0;" readonly>\n                </div>\n                <div style="margin-bottom: 15px;">\n                    <label style="display: block; margin-bottom: 5px; font-weight: bold;">演员 (用空格隔开):</label>\n                    <textarea id="edit-names" style="${textareaStyle}">${initialNames}</textarea>\n                </div>\n                <div style="margin-bottom: 15px;">\n                    <label style="display: block; margin-bottom: 5px; font-weight: bold;">状态:</label>\n                    <select id="edit-status" style="width: 100%; padding: 10px; border: 1px solid #ddd;">\n                        <option value="" ${"" === initialStatus ? "selected" : ""}>-- 请选择 --</option>\n                        ${[ {
@@ -4838,7 +4483,7 @@ class ReviewPlugin extends BasePlugin {
             }
             if (isJavBus) {
                 let carNum2 = this.getPageInfo().carNum;
-                const matchedItem = (await javDbApi.searchMovieId(carNum2)).find((item => item.carNum.toLowerCase() === carNum2.toLowerCase())), movieId = matchedItem ? matchedItem.movieId : null;
+                const matchedItem = (await javDbApi_searchMovieId(carNum2)).find((item => item.carNum.toLowerCase() === carNum2.toLowerCase())), movieId = matchedItem ? matchedItem.movieId : null;
                 if (!movieId) return;
                 this.showReview(movieId, $("#sample-waterfall")).then();
             }
@@ -4878,11 +4523,11 @@ class ReviewPlugin extends BasePlugin {
         const reviewCount = await storageManager.getSetting("reviewCount", 20);
         let dataList = null;
         try {
-            dataList = await javDbApi.getReviews(movieId, 1, reviewCount);
+            dataList = await javDbApi_getReviews(movieId, 1, reviewCount);
         } catch (e) {
             if (((null == (_b = null == (_a2 = e.response) ? void 0 : _a2.data) ? void 0 : _b.error) || e.message || String(e)).includes("簽名已過期")) {
                 show.error("生成签名失败, 请检查系统时间及时区是否正确!");
-                javDbApi.removeSignature();
+                javDbApi_removeSignature();
             }
             clog.error("获取评论失败:", e);
             console.error("获取评论失败:", e);
@@ -4911,7 +4556,7 @@ class ReviewPlugin extends BasePlugin {
                 currentPage++;
                 let moreData;
                 try {
-                    moreData = await javDbApi.getReviews(movieId, currentPage, reviewCount);
+                    moreData = await javDbApi_getReviews(movieId, currentPage, reviewCount);
                 } catch (e) {
                     console.error("加载更多评论失败:", e);
                 } finally {
@@ -5411,10 +5056,10 @@ class BlacklistPlugin extends BasePlugin {
     }
     async openBlacklistDialog() {
         const taskPlugin = this.getBean("TaskPlugin"), settingObj = await storageManager.getSetting();
-        let html = `\n            <div style="padding: 10px 20px; height: 100%;overflow:hidden;"> \n                 <div style="display: flex;justify-content: space-between;">\n                    <div style="display: flex; gap:5px">\n                        <a id="checkBlacklistBtn" class="a-danger" data-tip="上次检测时间: ${localStorage.getItem(taskPlugin.lastCheckBlacklistTimeKey) || "无"}; 检测间隔时间: ${settingObj.checkBlacklist_intervalTime}小时">${this.blacklistSvg} &nbsp;手动检测黑名单</a>\n                        <a class="a-info" id="toSetting">${this.settingSvg} &nbsp;&nbsp; 配置</a>\n                    </div>\n                    <div style="display: flex; gap:5px">\n                        <select id="dataType" style="text-align: center;min-width: 150px;">\n                            <option value="" selected>所有</option>\n                            <option value="actor">男演员</option>\n                            <option value="actress">女演员</option>\n                            <option value="虚拟演员">虚拟演员</option>\n                        </select>\n                        <select id="statusType" style="text-align: center;min-width: 150px;">\n                            <option value="" selected>--检测状态--</option>\n                            <option value="normal">正常检测</option>\n                            <option value="stop">停止检测</option>\n                        </select>\n                        <select id="urlType" data-tip="在演员页屏蔽时,是否选择了分类" style="text-align: center;min-width: 150px; ${isJavDb ? "" : "display: none;"}">\n                            <option value="" selected>--屏蔽类型--</option>\n                            <option value="hasT">按所选分类屏蔽</option>\n                            <option value="noT">所有分类</option>\n                        </select>\n                        <input id="searchValue" type="text" placeholder="搜索演员" style="padding: 4px 5px;">\n                        <a id="cleanQueryBtn" class="a-info" style="margin-left: 0">重置</a>\n                    </div>\n\n                 </div>\n                 <div id="table-container" style="margin-top:20px !important; height: calc(100% - 50px);"></div>\n            </div>\n        `;
+        let html = `\n            <div style="padding: 10px 20px; height: 100%;overflow:hidden;">\n                 <div style="display: flex;justify-content: space-between;">\n                    <div style="display: none">\n                        <a id="checkBlacklistBtn" class="a-danger" data-tip="上次检测时间: ${localStorage.getItem(taskPlugin.lastCheckBlacklistTimeKey) || "无"}; 检测间隔时间: ${settingObj.checkBlacklist_intervalTime}小时">${this.blacklistSvg} &nbsp;手动检测黑名单</a>\n                        <a class="a-info" id="toSetting">${this.settingSvg} &nbsp;&nbsp; 配置</a>\n                    </div>\n                    <div style="display: flex; gap:5px">\n                        <select id="dataType" style="text-align: center;min-width: 150px;">\n                            <option value="" selected>所有</option>\n                            <option value="actor">男演员</option>\n                            <option value="actress">女演员</option>\n                            <option value="虚拟演员">虚拟演员</option>\n                        </select>\n                        \x3c!--<select id="statusType" style="text-align: center;min-width: 150px;">\n                            <option value="" selected>&#45;&#45;检测状态&#45;&#45;</option>\n                            <option value="normal">正常检测</option>\n                            <option value="stop">停止检测</option>\n                        </select>--\x3e\n                        <select id="urlType" data-tip="在演员页屏蔽时,是否选择了分类" style="text-align: center;min-width: 150px; ${isJavDb ? "" : "display: none;"}">\n                            <option value="" selected>--屏蔽类型--</option>\n                            <option value="hasT">按所选分类屏蔽</option>\n                            <option value="noT">所有分类</option>\n                        </select>\n                        <input id="searchValue" type="text" placeholder="搜索演员" style="padding: 4px 5px;">\n                        <a id="cleanQueryBtn" class="a-info" style="margin-left: 0">重置</a>\n                    </div>\n                 </div>\n                 <div id="table-container" style="margin-top:20px !important; height: calc(100% - 50px);"></div>\n            </div>\n        `;
         layer.open({
             type: 1,
-            title: "演员黑名单",
+            title: '演员黑名单 - <span style="color:#f40">DB请求限制严格, 已下线定时任务自动检测功能</span>',
             content: html,
             scrollbar: !1,
             area: utils.getResponsiveArea([ "80%", "90%" ]),
@@ -5840,7 +5485,7 @@ class ListPageButtonPlugin extends BasePlugin {
             const isFc2Page2 = currentHref.includes("search_advanced");
             isFc2Page2 ? $el = $("h2.section-title") : otherCss = "flex-grow:1;";
             const jhs_sortMethod = localStorage.getItem("jhs_sortMethod"), sortText = "当前排序方式: " + ("rateCount" === jhs_sortMethod ? "评价人数" : "date" === jhs_sortMethod ? "时间" : "默认");
-            $el.append(`\n                <div style="display: flex;align-items: center; ${otherCss} ">\n                    <a id="waitCheckBtn" class="menu-btn main-tab-btn" data-tip="打开未鉴定的列表项, 并自动播放视频" style="background-color:#56c938 !important; ${showWaitCheckBtn === NO ? "display: none" : ""}"><span>打开待鉴定</span></a>\n                    <a id="waitDownBtn" class="menu-btn main-tab-btn" style="background-color:#2caac0 !important; ${showWaitDownBtn === NO ? "display: none" : ""}"><span>打开已收藏</span></a>\n                    ${isStarPage ? `\n                     <a id="addBlacklistBtn" class="menu-btn main-tab-btn" style="background-color:${addBlacklistBtnColor} !important;" data-tip="将演员加入黑名单, 后续有作品更新也会纳入屏蔽中"><span>${addBlacklistBtnText}</span></a>\n                     <a id="filterAllVideo" class="menu-btn main-tab-btn" style="background-color:#e8ab39 !important;margin-right: 30px!important;" data-tip="一键屏蔽已选分类的视频列表至鉴定记录中"><span>一键屏蔽所有作品</span></a>\n                    ` : ""}\n                    ${currentHref.includes("/tags") ? `\n                      <a id="addBlacklistBtn" class="menu-btn main-tab-btn" style="background-color:${addBlacklistBtnColor} !important;" data-tip="将演员加入黑名单, 后续有作品更新也会纳入屏蔽中"><span>${addBlacklistBtnText}</span></a>\n                    ` : ""}\n                </div>\n                <div style="display: flex;align-items: center;">\n                    <a id="newVideoBtn" class="menu-btn main-tab-btn" style="background-color:#2c6cc0 !important;"><span>新作品检测 (<span id="newVideoCount">0</span>)</span></a>\n                    <a id="blacklistBtn" class="menu-btn main-tab-btn" style="background-color:#34393f !important;"><span>演员黑名单</span></a>\n                    ${isSearchPage || isFc2Page2 ? "" : `<a id="sort-toggle-btn" class="menu-btn main-tab-btn" style="background-color:#8783ab !important;"> ${sortText} </a>`}\n                </div>\n            `);
+            $el.append(`\n                <div style="display: flex;align-items: center; ${otherCss} ">\n                    <a id="waitCheckBtn" class="menu-btn main-tab-btn" data-tip="打开未鉴定的列表项, 并自动播放视频" style="background-color:#56c938 !important; ${showWaitCheckBtn === NO ? "display: none" : ""}"><span>打开待鉴定</span></a>\n                    <a id="waitDownBtn" class="menu-btn main-tab-btn" style="background-color:#2caac0 !important; ${showWaitDownBtn === NO ? "display: none" : ""}"><span>打开已收藏</span></a>\n                    ${isStarPage ? `\n                     <a id="addBlacklistBtn" class="menu-btn main-tab-btn" style="background-color:${addBlacklistBtnColor} !important;"><span>${addBlacklistBtnText}</span></a>\n                     <a id="filterAllVideo" class="menu-btn main-tab-btn" style="background-color:#e8ab39 !important;margin-right: 30px!important;" data-tip="一键屏蔽已选分类的视频列表至鉴定记录中"><span>一键屏蔽所有作品</span></a>\n                    ` : ""}\n                    ${currentHref.includes("/tags") ? `\n                      <a id="addBlacklistBtn" class="menu-btn main-tab-btn" style="background-color:${addBlacklistBtnColor} !important; display: none" data-tip="将演员加入黑名单, 后续有作品更新也会纳入屏蔽中"><span>${addBlacklistBtnText}</span></a>\n                    ` : ""}\n                </div>\n                <div style="display: flex;align-items: center;">\n                    <a id="newVideoBtn" class="menu-btn main-tab-btn" style="background-color:#2c6cc0 !important; display: none"><span>新作品检测 (<span id="newVideoCount">0</span>)</span></a>\n                    <a id="blacklistBtn" class="menu-btn main-tab-btn" style="background-color:#34393f !important;"><span>演员黑名单</span></a>\n                    ${isSearchPage || isFc2Page2 ? "" : `<a id="sort-toggle-btn" class="menu-btn main-tab-btn" style="background-color:#8783ab !important;"> ${sortText} </a>`}\n                </div>\n            `);
         }
         if (isJavBus) {
             const isStarPage = currentHref.includes("/star/");
@@ -5951,13 +5596,8 @@ class ListPageButtonPlugin extends BasePlugin {
             const $box2 = $(el);
             if ($box2.find(".status-tag").length > 0) return;
             const {carNum: carNum2, aHref: aHref} = this.getBoxCarInfo($box2);
-            if (carNum2.includes("FC2-")) {
-                const movieId = this.parseMovieId(aHref);
-                this.getBean("Fc2Plugin").openFc2Page(movieId, carNum2, aHref);
-            } else {
-                let url = aHref + (aHref.includes("?") ? "&autoPlay=1" : "?autoPlay=1");
-                window.open(url);
-            }
+            let url = aHref + (aHref.includes("?") ? "&autoPlay=1" : "?autoPlay=1");
+            window.open(url);
             count++;
         }));
         0 === count && show.info("没有需鉴定的视频");
@@ -5968,10 +5608,7 @@ class ListPageButtonPlugin extends BasePlugin {
         for (let i = 0; i < openCount; i++) {
             if (i >= favoriteList.length) return;
             let data = favoriteList[i], carNum2 = data.carNum, url = data.url;
-            if (carNum2.includes("FC2-")) {
-                const movieId = this.parseMovieId(url);
-                await this.getBean("Fc2Plugin").openFc2Page(movieId, carNum2, url);
-            } else window.open(url);
+            window.open(url);
             clog.debug("打开已收藏", carNum2, url);
         }
     }
@@ -6896,7 +6533,7 @@ class SettingPlugin extends BasePlugin {
             option.canSelect && (videoQualityHtml += `<option value="${option.quality}">${option.text}</option>`);
         }));
         const coverButtonPlugin = this.getBean("CoverButtonPlugin");
-        let settingHtml = `\n            <div style="display: flex; height: 100%;">\n                <div style="width: 140px; flex-shrink: 0; padding: 15px 0; background: #f5f5f5; border-right: 1px solid #ddd;">\n                    <div class="side-menu-item ${"backup-panel" === defaultActivePanel ? "active" : ""}" data-panel="backup-panel">💾 数据备份</div>\n                    <div class="side-menu-item ${"base-panel" === defaultActivePanel ? "active" : ""}" data-panel="base-panel">⚙️ 基础配置</div>\n                    <div class="side-menu-item ${"filter-panel" === defaultActivePanel ? "active" : ""}" data-panel="filter-panel">🚫 屏蔽配置</div>\n                    <div class="side-menu-item ${"task-panel" === defaultActivePanel ? "active" : ""}" data-panel="task-panel">📋 定时任务</div>\n                    <div class="side-menu-item ${"domain-panel" === defaultActivePanel ? "active" : ""}" data-panel="domain-panel" title="第三方视频资源域名配置">🌐 外部网站</div>\n                    <div class="side-menu-item ${"hotkey-panel" === defaultActivePanel ? "active" : ""}" data-panel="hotkey-panel">⌨️ 快捷键配置</div>\n                    <div class="side-menu-item ${"cache-panel" === defaultActivePanel ? "active" : ""}" data-panel="cache-panel">🧹 清理缓存</div>\n                    <div class="side-menu-item ${"tip-author-panel" === defaultActivePanel ? "active" : ""}" data-panel="tip-author-panel">💵 打赏作者</div>\n                </div>\n        \n                <div style="flex: 1; display: flex; flex-direction: column; height: 100%; ">\n                    <div style="flex: 1; margin: 0 10px; padding-bottom: 20px;overflow: hidden">\n                    \n                        <div id="backup-panel" class="content-panel" style="display: ${"backup-panel" === defaultActivePanel ? "block" : "none"};">\n                            <div class="setting-item">\n                                <span class="setting-label">数据管理</span>\n                                <div>\n                                    <a id="importBtn" class="menu-btn" style="background-color:#d25a88"><span>导入数据</span></a>\n                                    <a id="exportBtn" class="menu-btn" style="background-color:#85d0a3"><span>导出数据</span></a>\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">WebDav备份</span>\n                                <div>\n                                    <a id="webdavBackupListBtn" class="menu-btn" style="background-color:#5d87c2"><span>查看备份</span></a>\n                                    <a id="webdavBackupBtn" class="menu-btn" style="background-color:#64bb69"><span>备份数据</span></a>\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">服务地址:</span>\n                                <div class="form-content">\n                                    <input id="webDavUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">用户名:</span>\n                                <div class="form-content">\n                                    <input id="webDavUsername">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">密码:</span>\n                                <div class="form-content">\n                                    <input id="webDavPassword">\n                                </div>\n                            </div>                      \n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            <div class="setting-item">\n                                <span class="setting-label">清空所有数据</span>\n                                <div>\n                                    <a id="cleanJhsDataBtn" class="menu-btn" style="background-color:#d22020"><span>清空数据</span></a>\n                                </div>\n                            </div>\n                        </div>\n                        \n                        \n                        \x3c!-- 基础设置面板 --\x3e\n                        <div id="base-panel" class="content-panel" style="display: ${"base-panel" === defaultActivePanel ? "block" : "none"};">\n                            <div class="setting-item">\n                                <span class="setting-label">已鉴定标签展示位置:</span>\n                                <div class="form-content">\n                                    <select id="tagPosition">\n                                        <option value="rightTop">右上</option>\n                                        <option value="leftTop">左上</option>\n                                    </select>\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">已鉴定内容处理方式:</span>\n                                <div class="form-content">\n                                    <select id="movieShowType">\n                                        <option value="hide">隐藏</option>\n                                        <option value="visibility">透明</option>\n                                    </select>\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    鉴定补录演员信息 <span data-tip="在列表页进行鉴定是获取不到演员名称的, 开启后, 额外解析详情页补录演员名称, 因发请求解析费时, 会被以往慢1秒左右">❓</span>\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableSaveActressCarInfo" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div class="setting-item" style="margin-top:10px">\n                                <span class="setting-label">\n                                    列表页功能按钮\n                                </span>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">按钮-打开待鉴定:</span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="showWaitCheckBtn" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">按钮-打开已收藏:</span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="showWaitDownBtn" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">打开待鉴定|已收藏 窗口数:</span>\n                                <div class="form-content">\n                                    <input type="number" id="waitCheckCount" min="1" max="20" style="width: 100%;">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">随机打开已收藏:</span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="randomOpenWaitDown" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div class="setting-item" style="margin-top:10px">\n                                <span class="setting-label">\n                                    封面快捷按钮\n                                </span>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    ${coverButtonPlugin.screenSvg}长缩略图:\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableScreenSvg" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    ${coverButtonPlugin.videoSvg}预览视频:\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableVideoSvg" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    ${coverButtonPlugin.handleSvg}鉴定按钮:\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableHandleSvg" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    ${coverButtonPlugin.siteSvg}第三方跳转:\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableSiteSvg" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    ${coverButtonPlugin.copySvg}复制按钮:\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableCopySvg" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n\n                            <div class="setting-item">\n                                <span class="setting-label">预览视频默认画质:</span>\n                                <div class="form-content">\n                                    <select id="videoQuality">\n                                        ${videoQualityHtml}\n                                    </select>\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">评论区条数:</span>\n                                <div class="form-content">\n                                    <select id="reviewCount">\n                                        <option value="10">10条</option>\n                                        <option value="20">20条</option>\n                                        <option value="30">30条</option>\n                                        <option value="40">40条</option>\n                                        <option value="50">50条</option>\n                                    </select>\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item ${isJavDb ? "" : "do-hide"}">\n                                <span class="setting-label">\n                                    高亮已收藏演员 <span data-tip="详情页, 对已收藏的演员进行边框高亮提醒">❓</span>\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableFavoriteActresses" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item ${isJavDb ? "" : "do-hide"}">\n                                <span id="highlightedTagLabel" class="setting-label">\n                                    分类标签|高亮演员-边框样式:\n                                </span>\n                                <div class="form-content" style="display: flex; align-items: center;">\n                                    <input type="number" id="highlightedTagNumber" min="0" max="20">\n                                    <input type="color" id="highlightedTagColor">\n                                </div>\n                            </div>\n\n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">请求超时时间(毫秒):</span>\n                                <div class="form-content">\n                                    <input type="number" id="httpTimeout" min="1000" max="10000" style="width: 100%;">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">请求失败重试次数:</span>\n                                <div class="form-content">\n                                    <input type="number" id="httpRetryCount" min="0" max="10" style="width: 100%;">\n                                </div>\n                            </div>\n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">\n                                    启用控制台日志:\n                                </span>\n                                <div class="form-content">\n                                    <select id="enableClog">\n                                        <option value="no">禁用</option>\n                                        <option value="yes">开启</option>\n                                    </select>\n                                </div>\n                            </div>\n\n                            <div class="setting-item">\n                                <span class="setting-label">日志最大行数:</span>\n                                <div class="form-content">\n                                    <input type="number" id="clogMsgCount" min="100" max="3000" style="width: 100%;">\n                                </div>\n                            </div>\n                        </div>\n                        \n                        \x3c!-- 定时任务 --\x3e\n                        <div id="task-panel" class="content-panel" style="display: ${"task-panel" === defaultActivePanel ? "block" : "none"};">\n                        \n                            <div class="setting-item">\n                                <span class="setting-label">请求并发数量:</span>\n                                <div class="form-content">\n                                    <input type="number" id="checkConcurrencyCount" min="2" max="5" style="width: 100%;">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">请求间隔时间(毫秒):</span>\n                                <div class="form-content">\n                                    <input type="number" id="checkRequestSleep" min="0" max="3000" style="width: 100%;">\n                                </div>\n                            </div>\n                        \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                        \n                            <div id="setting-blacklist" style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;">\n                                <span style="font-size: 14px; font-weight: bold; padding:3px">自动检测屏蔽黑名单演员</span>\n                                <div class="setting-item">\n                                    <span class="setting-label">\n                                        任务开关: <span data-tip="变更后, 刷新页面生效">❓</span> \n                                    </span>\n                                    <div class="form-content">\n                                        <select id="enableCheckBlacklist">\n                                            <option value="no">禁用</option>\n                                            <option value="yes">开启</option>\n                                        </select>\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">任务间隔时间:</span>\n                                    <div class="form-content">\n                                         <select id="checkBlacklist_intervalTime">\n                                            <option value="2">每2小时</option>\n                                            <option value="3">每3小时</option>\n                                            <option value="6">每6小时</option>\n                                            <option value="12">每12小时</option>\n                                            <option value="24">每24小时</option>\n                                        </select>\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">检测规则:</span>\n                                    <div class="form-content">\n                                         <select id="checkBlacklist_ruleTime">\n                                            <option value="0">全部检测</option>\n                                            <option value="8760">不检测停更1年以上</option>\n                                            <option value="17520">不检测停更2年以上</option>\n                                            <option value="26280">不检测停更3年以上</option>\n                                        </select>\n                                    </div>\n                                </div>\n                            </div>\n                        \n                            <div id="setting-checkFavoriteActress" style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;" class="${isJavDb ? "" : "do-hide"}">\n                                <span style="font-size: 14px; font-weight: bold; padding:3px">自动同步已收藏的演员</span>\n                                <div class="setting-item">\n                                    <span class="setting-label">\n                                        任务开关: <span data-tip="变更后, 刷新页面生效">❓</span> \n                                    </span>\n                                    <div class="form-content">\n                                        <select id="enableCheckFavoriteActress">\n                                            <option value="no">禁用</option>\n                                            <option value="yes">开启</option>\n                                        </select>\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">任务间隔时间:</span>\n                                    <div class="form-content">\n                                         <select id="checkFavoriteActress_IntervalTime">\n                                            <option value="12">每12小时</option>\n                                            <option value="24">每24小时</option>\n                                        </select>\n                                    </div>\n                                </div>\n                            </div>\n                        \n                            <div id="setting-checkNewVideo" style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;" class="${isJavDb ? "" : "do-hide"}">\n                                <span style="font-size: 14px; font-weight: bold; padding:3px">自动检测已收藏演员的最新作品</span>\n                                <div class="setting-item">\n                                    <span class="setting-label">\n                                        任务开关: <span data-tip="变更后, 刷新页面生效">❓</span> \n                                    </span>\n                                    <div class="form-content">\n                                        <select id="enableCheckNewVideo">\n                                            <option value="no">禁用</option>\n                                            <option value="yes">开启</option>\n                                        </select>\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">任务间隔时间:</span>\n                                    <div class="form-content">\n                                         <select id="checkNewVideo_intervalTime">\n                                            <option value="2">每2小时</option>\n                                            <option value="3">每3小时</option>\n                                            <option value="6">每6小时</option>\n                                            <option value="12">每12小时</option>\n                                            <option value="24">每24小时</option>\n                                        </select>\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">检测规则:</span>\n                                    <div class="form-content">\n                                         <select id="checkNewVideo_ruleTime">\n                                            <option value="0">全部检测</option>\n                                            <option value="8760">不检测停更1年以上</option>\n                                            <option value="17520">不检测停更2年以上</option>\n                                            <option value="26280">不检测停更3年以上</option>\n                                        </select>\n                                    </div>\n                                </div>\n                            </div>\n                        </div>               \n         \n                        \x3c!-- 域名设置面板 --\x3e\n                        <div id="domain-panel" class="content-panel" style="display: ${"domain-panel" === defaultActivePanel ? "block" : "none"};">\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - MissAv:</span>\n                                <div class="form-content">\n                                    <input id="missAvUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - Jable:</span>\n                                <div class="form-content">\n                                    <input id="jableUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - Avgle:</span>\n                                <div class="form-content">\n                                    <input id="avgleUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - JavTrailer:</span>\n                                <div class="form-content">\n                                    <input id="javTrailersUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - 123Av:</span>\n                                <div class="form-content">\n                                    <input id="av123Url">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - JavDb:</span>\n                                <div class="form-content">\n                                    <input id="javDbUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - JavBus:</span>\n                                <div class="form-content">\n                                    <input id="javBusUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - SupJav:</span>\n                                <div class="form-content">\n                                    <input id="supJavUrl">\n                                </div>\n                            </div>           \n                        </div>\n                         \n                         \x3c!-- 快捷键 --\x3e\n                        <div id="hotkey-panel" class="content-panel" style="display: ${"hotkey-panel" === defaultActivePanel ? "block" : "none"};">\n                            <p style="color: #c62222; font-size: 14px;font-weight: bold;margin-bottom: 10px;">快捷键修改后, 刷新页面生效</p>\n                            <div style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;">\n                                <div class="setting-item">\n                                    <span class="setting-label">🚫 屏蔽:</span>\n                                    <div class="form-content">\n                                        <input id="filterHotKey" placeholder="录入快捷键" data-default-hotkey="a">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">⭐ 收藏:</span>\n                                    <div class="form-content">\n                                        <input id="favoriteHotKey" placeholder="录入快捷键" data-default-hotkey="s">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">📥️ 已下载:</span>\n                                    <div class="form-content">\n                                        <input id="hasDownHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">🔍 已观看:</span>\n                                    <div class="form-content">\n                                        <input id="hasWatchHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                \n                                <div class="setting-item">\n                                    <span class="setting-label">\n                                        <span data-tip="列表页,鼠标放置图片上时可使用快捷键">❓ </span> 对视频列表页启用快捷键:\n                                    </span>\n                                    <div class="form-content">\n                                        <input type="checkbox" id="enableImageHotKey" class="mini-switch">\n                                    </div>\n                                </div>\n                            </div>\n                            \n                            <div style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;">\n                                <div class="setting-item">\n                                    <span class="setting-label">⏩ 快进:</span>\n                                    <div class="form-content">\n                                        <input id="speedVideoHotKey" placeholder="录入快捷键" data-default-hotkey="z">\n                                    </div>\n                                </div>\n                                \n                                <div class="setting-item">\n                                    <span class="setting-label">▲ 折叠:</span>\n                                    <div class="form-content">\n                                        <input id="foldCategoryHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                \n                                <div class="setting-item">\n                                    <span class="setting-label">💻 控制台:</span>\n                                    <div class="form-content">\n                                        <input id="clogHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                            </div>\n\n\n                            <div style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;">\n                                <span style="font-size: 14px; font-weight: bold; padding:3px">显示已鉴定内容</span>\n                                <div class="setting-item">\n                                    <span class="setting-label">屏蔽单番号:</span>\n                                    <div class="form-content">\n                                        <input id="showFilterItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">屏蔽演员:</span>\n                                    <div class="form-content">\n                                        <input id="showFilterActorItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">屏蔽关键词:</span>\n                                    <div class="form-content">\n                                        <input id="showFilterKeywordItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">收藏:</span>\n                                    <div class="form-content">\n                                        <input id="showFavoriteItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">已下载:</span>\n                                    <div class="form-content">\n                                        <input id="showHasDownItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">已观看:</span>\n                                    <div class="form-content">\n                                        <input id="showHasWatchItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">显示所有:</span>\n                                    <div class="form-content">\n                                        <input id="showAllItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>                                \n                            </div>\n\n                        </div>\n                        \n                        \x3c!-- 屏蔽设置面板 --\x3e\n                        <div id="filter-panel" class="content-panel" style="display: ${"filter-panel" === defaultActivePanel ? "block" : "none"};">\n                            <div class="setting-item">\n                                <span class="setting-label">\n                                     启用划词屏蔽 <span data-tip="视频详情页中, 标题或评论区选中文字, 按右键可快捷加入屏蔽词">❓ </span>\n                                </span>\n                                <div style="display: flex">\n                                    <input type="checkbox" id="enableTitleSelectFilter" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div id="reviewKeywordContainer">\n                                <div class="setting-item">\n                                    <span class="setting-label">评论区屏蔽词:</span>\n                                    <div style="display: flex">\n                                        <input type="text" class="keyword-input" placeholder="添加屏蔽词">\n                                        <button class="add-tag-btn">添加</button>\n                                    </div>\n                                </div>\n                                <div class="tag-box"> </div>\n                            </div>\n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div id="filterKeywordContainer">\n                                <div class="setting-item">\n                                    <span class="setting-label">视频标题屏蔽词:</span>\n                                    <div style="display: flex">\n                                        <input type="text" class="keyword-input" placeholder="添加屏蔽词">\n                                        <button class="add-tag-btn">添加</button>\n                                    </div>\n                                </div>\n                                <div class="tag-box"> </div>\n                            </div>\n                        </div>\n                        <div id="cache-panel" class="content-panel" style="display: ${"cache-panel" === defaultActivePanel ? "block" : "none"};">\n                            <h1 style="text-align:center;font-size: 20px;font-weight: bold">以下操作, 不会对核心数据造成影响</h1>\n                            <br/>               \n                            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; margin-top: 20px;">\n                                ${buttonsHTML}\n                            </div>    \n                            <div id="cache-data-display" style="margin-top: 20px; display: none;">\n                                <pre style="background: #f5f5f5; padding: 10px; border-radius: 5px; max-height: 400px; overflow: auto;"></pre>\n                            </div>\n                        </div>                        \n                        <div id="tip-author-panel" class="content-panel" style="display: ${"tip-author-panel" === defaultActivePanel ? "block" : "none"};">\n                            <p style="color: #666; font-size: 0.9em;">如果JAV-JHS给您带来了便捷和价值，请考虑给予一点支持，您的鼓励是我持续创作的最大动力！感谢您的慷慨支持！</p>\n                            <div>\n                                <div style="display: flex; justify-content: space-around; align-items: flex-start; margin-bottom: 20px; flex-wrap: wrap;">\n                                    <div style="text-align: center; margin: 10px; flex: 1 1 30%; min-width: 150px;">\n                                        <img src="https://imgur.com/AvF0r3r.png" alt="TRC20-USDT二维码" style="width: 350px; height: 350px; border: 1px solid #ddd; padding: 5px; display: block; margin: 0 auto 5px;">\n                                        <p>TRC20-USDT</p>\n                                        <input type="text" readonly value="TYphgzpJ2hoDTa3J7kzj5xaHWbcPAyhbd5" onclick="this.select();document.execCommand('copy');alert('地址已复制！');" \n                                            style="width: 90%; padding: 5px; margin-top: 5px; border: 1px solid #a99087; background-color: #fff; text-align: center; font-size: 0.8em; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">\n                                        <p style="font-size: 0.75em; color: #5a504c; margin-top: 4px;">点击地址可复制</p>\n                                    </div>\n                                </div>\n                            </div>\n                        </div>\n                    </div>\n                    \n                    <div style="flex-shrink: 0; padding: 15px 20px; text-align: right; border-top: 1px solid #eee; background: white;display: flex; justify-content: space-between;align-items: baseline;">   \n                        <div>当前版本为3.3.6维护版，往期打赏者，可提供截图，获取最新版本，TG号: <a href="https://t.me/t_19527" target="_blank">https://t.me/t_19527</a></div>\n                        <button id="saveBtn">保存设置</button>\n                        <button id="clean-all" style="display: none">♾️ 清理全部缓存</button>\n                    </div>\n                </div>\n            </div>\n        `;
+        let settingHtml = `\n            <div style="display: flex; height: 100%;">\n                <div style="width: 140px; flex-shrink: 0; padding: 15px 0; background: #f5f5f5; border-right: 1px solid #ddd;">\n                    <div class="side-menu-item ${"backup-panel" === defaultActivePanel ? "active" : ""}" data-panel="backup-panel">💾 数据备份</div>\n                    <div class="side-menu-item ${"base-panel" === defaultActivePanel ? "active" : ""}" data-panel="base-panel">⚙️ 基础配置</div>\n                    <div class="side-menu-item ${"filter-panel" === defaultActivePanel ? "active" : ""}" data-panel="filter-panel">🚫 屏蔽配置</div>\n                    <div class="side-menu-item ${"task-panel" === defaultActivePanel ? "active" : ""}" data-panel="task-panel" style="display: none">📋 定时任务</div>\n                    <div class="side-menu-item ${"domain-panel" === defaultActivePanel ? "active" : ""}" data-panel="domain-panel" title="第三方视频资源域名配置">🌐 外部网站</div>\n                    <div class="side-menu-item ${"hotkey-panel" === defaultActivePanel ? "active" : ""}" data-panel="hotkey-panel">⌨️ 快捷键配置</div>\n                    <div class="side-menu-item ${"cache-panel" === defaultActivePanel ? "active" : ""}" data-panel="cache-panel">🧹 清理缓存</div>\n                    <div class="side-menu-item ${"tip-author-panel" === defaultActivePanel ? "active" : ""}" data-panel="tip-author-panel">💵 打赏作者</div>\n                </div>\n        \n                <div style="flex: 1; display: flex; flex-direction: column; height: 100%; ">\n                    <div style="flex: 1; margin: 0 10px; padding-bottom: 20px;overflow: hidden">\n                    \n                        <div id="backup-panel" class="content-panel" style="display: ${"backup-panel" === defaultActivePanel ? "block" : "none"};">\n                            <div class="setting-item">\n                                <span class="setting-label">数据管理</span>\n                                <div>\n                                    <a id="importBtn" class="menu-btn" style="background-color:#d25a88"><span>导入数据</span></a>\n                                    <a id="exportBtn" class="menu-btn" style="background-color:#85d0a3"><span>导出数据</span></a>\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">WebDav备份</span>\n                                <div>\n                                    <a id="webdavBackupListBtn" class="menu-btn" style="background-color:#5d87c2"><span>查看备份</span></a>\n                                    <a id="webdavBackupBtn" class="menu-btn" style="background-color:#64bb69"><span>备份数据</span></a>\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">服务地址:</span>\n                                <div class="form-content">\n                                    <input id="webDavUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">用户名:</span>\n                                <div class="form-content">\n                                    <input id="webDavUsername">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">密码:</span>\n                                <div class="form-content">\n                                    <input id="webDavPassword">\n                                </div>\n                            </div>                      \n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            <div class="setting-item">\n                                <span class="setting-label">清空所有数据</span>\n                                <div>\n                                    <a id="cleanJhsDataBtn" class="menu-btn" style="background-color:#d22020"><span>清空数据</span></a>\n                                </div>\n                            </div>\n                        </div>\n                        \n                        \n                        \x3c!-- 基础设置面板 --\x3e\n                        <div id="base-panel" class="content-panel" style="display: ${"base-panel" === defaultActivePanel ? "block" : "none"};">\n                            <div class="setting-item">\n                                <span class="setting-label">已鉴定标签展示位置:</span>\n                                <div class="form-content">\n                                    <select id="tagPosition">\n                                        <option value="rightTop">右上</option>\n                                        <option value="leftTop">左上</option>\n                                    </select>\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">已鉴定内容处理方式:</span>\n                                <div class="form-content">\n                                    <select id="movieShowType">\n                                        <option value="hide">隐藏</option>\n                                        <option value="visibility">透明</option>\n                                    </select>\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    鉴定补录演员信息 <span data-tip="在列表页进行鉴定是获取不到演员名称的, 开启后, 额外解析详情页补录演员名称, 因发请求解析费时, 会被以往慢1秒左右">❓</span>\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableSaveActressCarInfo" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div class="setting-item" style="margin-top:10px">\n                                <span class="setting-label">\n                                    列表页功能按钮\n                                </span>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">按钮-打开待鉴定:</span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="showWaitCheckBtn" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">按钮-打开已收藏:</span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="showWaitDownBtn" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">打开待鉴定|已收藏 窗口数:</span>\n                                <div class="form-content">\n                                    <input type="number" id="waitCheckCount" min="1" max="20" style="width: 100%;">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">随机打开已收藏:</span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="randomOpenWaitDown" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div class="setting-item" style="margin-top:10px">\n                                <span class="setting-label">\n                                    封面快捷按钮\n                                </span>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    ${coverButtonPlugin.screenSvg}长缩略图:\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableScreenSvg" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    ${coverButtonPlugin.videoSvg}预览视频:\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableVideoSvg" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    ${coverButtonPlugin.handleSvg}鉴定按钮:\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableHandleSvg" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    ${coverButtonPlugin.siteSvg}第三方跳转:\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableSiteSvg" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label" style="display:flex; align-items:center; gap:5px">\n                                    ${coverButtonPlugin.copySvg}复制按钮:\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableCopySvg" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n\n                            <div class="setting-item">\n                                <span class="setting-label">预览视频默认画质:</span>\n                                <div class="form-content">\n                                    <select id="videoQuality">\n                                        ${videoQualityHtml}\n                                    </select>\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">评论区条数:</span>\n                                <div class="form-content">\n                                    <select id="reviewCount">\n                                        <option value="10">10条</option>\n                                        <option value="20">20条</option>\n                                        <option value="30">30条</option>\n                                        <option value="40">40条</option>\n                                        <option value="50">50条</option>\n                                    </select>\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item ${isJavDb ? "" : "do-hide"}">\n                                <span class="setting-label">\n                                    高亮已收藏演员 <span data-tip="详情页, 对已收藏的演员进行边框高亮提醒">❓</span>\n                                </span>\n                                <div class="form-content">\n                                    <input type="checkbox" id="enableFavoriteActresses" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item ${isJavDb ? "" : "do-hide"}">\n                                <span id="highlightedTagLabel" class="setting-label">\n                                    分类标签|高亮演员-边框样式:\n                                </span>\n                                <div class="form-content" style="display: flex; align-items: center;">\n                                    <input type="number" id="highlightedTagNumber" min="0" max="20">\n                                    <input type="color" id="highlightedTagColor">\n                                </div>\n                            </div>\n\n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">请求超时时间(毫秒):</span>\n                                <div class="form-content">\n                                    <input type="number" id="httpTimeout" min="1000" max="10000" style="width: 100%;">\n                                </div>\n                            </div>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">请求失败重试次数:</span>\n                                <div class="form-content">\n                                    <input type="number" id="httpRetryCount" min="0" max="10" style="width: 100%;">\n                                </div>\n                            </div>\n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div class="setting-item">\n                                <span class="setting-label">\n                                    启用控制台日志:\n                                </span>\n                                <div class="form-content">\n                                    <select id="enableClog">\n                                        <option value="no">禁用</option>\n                                        <option value="yes">开启</option>\n                                    </select>\n                                </div>\n                            </div>\n\n                            <div class="setting-item">\n                                <span class="setting-label">日志最大行数:</span>\n                                <div class="form-content">\n                                    <input type="number" id="clogMsgCount" min="100" max="3000" style="width: 100%;">\n                                </div>\n                            </div>\n                        </div>\n                        \n                        \x3c!-- 定时任务 --\x3e\n                        <div id="task-panel" class="content-panel" style="display: none;">\n                        \n                            <div class="setting-item">\n                                <span class="setting-label">请求并发数量:</span>\n                                <div class="form-content">\n                                    <input type="number" id="checkConcurrencyCount" min="2" max="5" style="width: 100%;">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">请求间隔时间(毫秒):</span>\n                                <div class="form-content">\n                                    <input type="number" id="checkRequestSleep" min="0" max="3000" style="width: 100%;">\n                                </div>\n                            </div>\n                        \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                        \n                            <div id="setting-blacklist" style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;">\n                                <span style="font-size: 14px; font-weight: bold; padding:3px">自动检测屏蔽黑名单演员</span>\n                                <div class="setting-item">\n                                    <span class="setting-label">\n                                        任务开关: <span data-tip="变更后, 刷新页面生效">❓</span> \n                                    </span>\n                                    <div class="form-content">\n                                        <select id="enableCheckBlacklist">\n                                            <option value="no">禁用</option>\n                                            <option value="yes">开启</option>\n                                        </select>\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">任务间隔时间:</span>\n                                    <div class="form-content">\n                                         <select id="checkBlacklist_intervalTime">\n                                            <option value="2">每2小时</option>\n                                            <option value="3">每3小时</option>\n                                            <option value="6">每6小时</option>\n                                            <option value="12">每12小时</option>\n                                            <option value="24">每24小时</option>\n                                        </select>\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">检测规则:</span>\n                                    <div class="form-content">\n                                         <select id="checkBlacklist_ruleTime">\n                                            <option value="0">全部检测</option>\n                                            <option value="8760">不检测停更1年以上</option>\n                                            <option value="17520">不检测停更2年以上</option>\n                                            <option value="26280">不检测停更3年以上</option>\n                                        </select>\n                                    </div>\n                                </div>\n                            </div>\n                        \n                            <div id="setting-checkFavoriteActress" style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;" class="${isJavDb ? "" : "do-hide"}">\n                                <span style="font-size: 14px; font-weight: bold; padding:3px">自动同步已收藏的演员</span>\n                                <div class="setting-item">\n                                    <span class="setting-label">\n                                        任务开关: <span data-tip="变更后, 刷新页面生效">❓</span> \n                                    </span>\n                                    <div class="form-content">\n                                        <select id="enableCheckFavoriteActress">\n                                            <option value="no">禁用</option>\n                                            <option value="yes">开启</option>\n                                        </select>\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">任务间隔时间:</span>\n                                    <div class="form-content">\n                                         <select id="checkFavoriteActress_IntervalTime">\n                                            <option value="12">每12小时</option>\n                                            <option value="24">每24小时</option>\n                                        </select>\n                                    </div>\n                                </div>\n                            </div>\n                        \n                            <div id="setting-checkNewVideo" style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;" class="${isJavDb ? "" : "do-hide"}">\n                                <span style="font-size: 14px; font-weight: bold; padding:3px">自动检测已收藏演员的最新作品</span>\n                                <div class="setting-item">\n                                    <span class="setting-label">\n                                        任务开关: <span data-tip="变更后, 刷新页面生效">❓</span> \n                                    </span>\n                                    <div class="form-content">\n                                        <select id="enableCheckNewVideo">\n                                            <option value="no">禁用</option>\n                                            <option value="yes">开启</option>\n                                        </select>\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">任务间隔时间:</span>\n                                    <div class="form-content">\n                                         <select id="checkNewVideo_intervalTime">\n                                            <option value="2">每2小时</option>\n                                            <option value="3">每3小时</option>\n                                            <option value="6">每6小时</option>\n                                            <option value="12">每12小时</option>\n                                            <option value="24">每24小时</option>\n                                        </select>\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">检测规则:</span>\n                                    <div class="form-content">\n                                         <select id="checkNewVideo_ruleTime">\n                                            <option value="0">全部检测</option>\n                                            <option value="8760">不检测停更1年以上</option>\n                                            <option value="17520">不检测停更2年以上</option>\n                                            <option value="26280">不检测停更3年以上</option>\n                                        </select>\n                                    </div>\n                                </div>\n                            </div>\n                        </div>               \n         \n                        \x3c!-- 域名设置面板 --\x3e\n                        <div id="domain-panel" class="content-panel" style="display: ${"domain-panel" === defaultActivePanel ? "block" : "none"};">\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - MissAv:</span>\n                                <div class="form-content">\n                                    <input id="missAvUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - Jable:</span>\n                                <div class="form-content">\n                                    <input id="jableUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - Avgle:</span>\n                                <div class="form-content">\n                                    <input id="avgleUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - JavTrailer:</span>\n                                <div class="form-content">\n                                    <input id="javTrailersUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - 123Av:</span>\n                                <div class="form-content">\n                                    <input id="av123Url">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - JavDb:</span>\n                                <div class="form-content">\n                                    <input id="javDbUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - JavBus:</span>\n                                <div class="form-content">\n                                    <input id="javBusUrl">\n                                </div>\n                            </div>\n                            <div class="setting-item">\n                                <span class="setting-label">域名 - SupJav:</span>\n                                <div class="form-content">\n                                    <input id="supJavUrl">\n                                </div>\n                            </div>           \n                        </div>\n                         \n                         \x3c!-- 快捷键 --\x3e\n                        <div id="hotkey-panel" class="content-panel" style="display: ${"hotkey-panel" === defaultActivePanel ? "block" : "none"};">\n                            <p style="color: #c62222; font-size: 14px;font-weight: bold;margin-bottom: 10px;">快捷键修改后, 刷新页面生效</p>\n                            <div style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;">\n                                <div class="setting-item">\n                                    <span class="setting-label">🚫 屏蔽:</span>\n                                    <div class="form-content">\n                                        <input id="filterHotKey" placeholder="录入快捷键" data-default-hotkey="a">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">⭐ 收藏:</span>\n                                    <div class="form-content">\n                                        <input id="favoriteHotKey" placeholder="录入快捷键" data-default-hotkey="s">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">📥️ 已下载:</span>\n                                    <div class="form-content">\n                                        <input id="hasDownHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">🔍 已观看:</span>\n                                    <div class="form-content">\n                                        <input id="hasWatchHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                \n                                <div class="setting-item">\n                                    <span class="setting-label">\n                                        <span data-tip="列表页,鼠标放置图片上时可使用快捷键">❓ </span> 对视频列表页启用快捷键:\n                                    </span>\n                                    <div class="form-content">\n                                        <input type="checkbox" id="enableImageHotKey" class="mini-switch">\n                                    </div>\n                                </div>\n                            </div>\n                            \n                            <div style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;">\n                                <div class="setting-item">\n                                    <span class="setting-label">⏩ 快进:</span>\n                                    <div class="form-content">\n                                        <input id="speedVideoHotKey" placeholder="录入快捷键" data-default-hotkey="z">\n                                    </div>\n                                </div>\n                                \n                                <div class="setting-item">\n                                    <span class="setting-label">▲ 折叠:</span>\n                                    <div class="form-content">\n                                        <input id="foldCategoryHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                \n                                <div class="setting-item">\n                                    <span class="setting-label">💻 控制台:</span>\n                                    <div class="form-content">\n                                        <input id="clogHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                            </div>\n\n\n                            <div style="border: 1px solid #ccc; padding: 10px; margin-bottom: 15px;">\n                                <span style="font-size: 14px; font-weight: bold; padding:3px">显示已鉴定内容</span>\n                                <div class="setting-item">\n                                    <span class="setting-label">屏蔽单番号:</span>\n                                    <div class="form-content">\n                                        <input id="showFilterItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">屏蔽演员:</span>\n                                    <div class="form-content">\n                                        <input id="showFilterActorItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">屏蔽关键词:</span>\n                                    <div class="form-content">\n                                        <input id="showFilterKeywordItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">收藏:</span>\n                                    <div class="form-content">\n                                        <input id="showFavoriteItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">已下载:</span>\n                                    <div class="form-content">\n                                        <input id="showHasDownItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">已观看:</span>\n                                    <div class="form-content">\n                                        <input id="showHasWatchItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>\n                                <div class="setting-item">\n                                    <span class="setting-label">显示所有:</span>\n                                    <div class="form-content">\n                                        <input id="showAllItemHotKey" placeholder="录入快捷键">\n                                    </div>\n                                </div>                                \n                            </div>\n\n                        </div>\n                        \n                        \x3c!-- 屏蔽设置面板 --\x3e\n                        <div id="filter-panel" class="content-panel" style="display: ${"filter-panel" === defaultActivePanel ? "block" : "none"};">\n                            <div class="setting-item">\n                                <span class="setting-label">\n                                     启用划词屏蔽 <span data-tip="视频详情页中, 标题或评论区选中文字, 按右键可快捷加入屏蔽词">❓ </span>\n                                </span>\n                                <div style="display: flex">\n                                    <input type="checkbox" id="enableTitleSelectFilter" class="mini-switch">\n                                </div>\n                            </div>\n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div id="reviewKeywordContainer">\n                                <div class="setting-item">\n                                    <span class="setting-label">评论区屏蔽词:</span>\n                                    <div style="display: flex">\n                                        <input type="text" class="keyword-input" placeholder="添加屏蔽词">\n                                        <button class="add-tag-btn">添加</button>\n                                    </div>\n                                </div>\n                                <div class="tag-box"> </div>\n                            </div>\n                            \n                            <hr style="border: 0; height: 1px; margin:20px 0;background-image: linear-gradient(to right, rgba(0,0,0,0), rgba(159,137,137,0.75), rgba(0,0,0,0));"/>\n                            \n                            <div id="filterKeywordContainer">\n                                <div class="setting-item">\n                                    <span class="setting-label">视频标题屏蔽词:</span>\n                                    <div style="display: flex">\n                                        <input type="text" class="keyword-input" placeholder="添加屏蔽词">\n                                        <button class="add-tag-btn">添加</button>\n                                    </div>\n                                </div>\n                                <div class="tag-box"> </div>\n                            </div>\n                        </div>\n                        <div id="cache-panel" class="content-panel" style="display: ${"cache-panel" === defaultActivePanel ? "block" : "none"};">\n                            <h1 style="text-align:center;font-size: 20px;font-weight: bold">以下操作, 不会对核心数据造成影响</h1>\n                            <br/>               \n                            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; margin-top: 20px;">\n                                ${buttonsHTML}\n                            </div>    \n                            <div id="cache-data-display" style="margin-top: 20px; display: none;">\n                                <pre style="background: #f5f5f5; padding: 10px; border-radius: 5px; max-height: 400px; overflow: auto;"></pre>\n                            </div>\n                        </div>                        \n                        <div id="tip-author-panel" class="content-panel" style="display: ${"tip-author-panel" === defaultActivePanel ? "block" : "none"};">\n                            <p style="color: #666; font-size: 0.9em;">如果JAV-JHS给您带来了便捷和价值，请考虑给予一点支持，您的鼓励是我持续创作的最大动力！感谢您的慷慨支持！</p>\n                            <div>\n                                <div style="display: flex; justify-content: space-around; align-items: flex-start; margin-bottom: 20px; flex-wrap: wrap;">\n                                    <div style="text-align: center; margin: 10px; flex: 1 1 30%; min-width: 150px;">\n                                        <img src="https://imgur.com/AvF0r3r.png" alt="TRC20-USDT二维码" style="width: 350px; height: 350px; border: 1px solid #ddd; padding: 5px; display: block; margin: 0 auto 5px;">\n                                        <p>TRC20-USDT</p>\n                                        <input type="text" readonly value="TYphgzpJ2hoDTa3J7kzj5xaHWbcPAyhbd5" onclick="this.select();document.execCommand('copy');alert('地址已复制！');" \n                                            style="width: 90%; padding: 5px; margin-top: 5px; border: 1px solid #a99087; background-color: #fff; text-align: center; font-size: 0.8em; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">\n                                        <p style="font-size: 0.75em; color: #5a504c; margin-top: 4px;">点击地址可复制</p>\n                                    </div>\n                                </div>\n                            </div>\n                        </div>\n                    </div>\n                    \n                    <div style="flex-shrink: 0; padding: 15px 20px; text-align: right; border-top: 1px solid #eee; background: white;display: flex; justify-content: space-between;align-items: baseline;">   \n                        <div>当前版本为3.3.6维护版，往期打赏者，可提供截图，获取最新版本，TG号: <a href="https://t.me/t_19527" target="_blank">https://t.me/t_19527</a></div>\n                        <button id="saveBtn">保存设置</button>\n                        <button id="clean-all" style="display: none">♾️ 清理全部缓存</button>\n                    </div>\n                </div>\n            </div>\n        `;
         layer.open({
             type: 1,
             title: "设置",
@@ -7955,7 +7592,7 @@ class RelatedPlugin extends BasePlugin {
         $relatedContainer.append('<div id="relatedLoading" style="margin-top:15px;background-color:#ffffff;padding:10px;margin-left: -10px;">获取清单中...</div>');
         let dataList = null;
         try {
-            dataList = await javDbApi.related(movieId, 1, 20);
+            dataList = await javDbApi_related(movieId, 1, 20);
         } catch (e) {
             console.error("获取清单失败:", e);
         } finally {
@@ -7971,7 +7608,7 @@ class RelatedPlugin extends BasePlugin {
                     currentPage++;
                     let moreData;
                     try {
-                        moreData = await javDbApi.related(movieId, currentPage, 20);
+                        moreData = await javDbApi_related(movieId, currentPage, 20);
                     } catch (e) {
                         console.error("加载更多清单失败:", e);
                     } finally {
@@ -9264,7 +8901,6 @@ class FavoriteActressesPlugin extends BasePlugin {
         return "FavoriteActressesPlugin";
     }
     async handle() {
-        this.bindEvent();
         await this.highlightActress();
         this.replaceActressAvatar();
     }
@@ -9481,9 +9117,7 @@ class TaskPlugin extends BasePlugin {
         checkIntervalTime = parseInt(checkIntervalTime);
         return utils.getHourDifference(new Date(lastCheckTimeStr), new Date) < checkIntervalTime;
     }
-    handle() {
-        this.doTask().then();
-    }
+    handle() {}
     showIsRun() {
         show.info("正在执行检测任务中, 请勿关闭当前窗口", {
             duration: 3e3
@@ -10265,14 +9899,11 @@ const pluginManager = function() {
     if (isJavDb) {
         pluginManager2.register(ListPagePlugin);
         pluginManager2.register(AutoPagePlugin);
-        pluginManager2.register(Fc2Plugin);
         pluginManager2.register(FoldCategoryPlugin);
         pluginManager2.register(ListPageButtonPlugin);
         pluginManager2.register(HistoryPlugin);
         pluginManager2.register(SettingPlugin);
         pluginManager2.register(NavBarPlugin);
-        pluginManager2.register(HitShowPlugin);
-        pluginManager2.register(TOP250Plugin);
         pluginManager2.register(CoverButtonPlugin);
         pluginManager2.register(ImageRecognitionPlugin);
         pluginManager2.register(Fc2By123AvPlugin);
