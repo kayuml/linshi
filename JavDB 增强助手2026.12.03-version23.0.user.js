@@ -7832,7 +7832,7 @@
         // 搜索结果页的 h2 是界面提示（如“關鍵字 bban 搜索結果”），不是影片标题；
         // 保留原样，不创建标题翻译框，也不发送 Google 网络翻译请求。
         if (element.matches('h2.title.is-4') &&
-            /(?:搜索结果|搜尋結果)\s*$/i.test((element.textContent || '').replace(/\s+/g, ' ').trim())) {
+            /(?:搜索|搜尋)(?:结果|結果)\s*$/i.test((element.textContent || '').replace(/\s+/g, ' ').trim())) {
             msTranslationDebug('scan.element_filtered', {
                 tag: element.tagName,
                 classes: typeof element.className === 'string' ? element.className : '',
