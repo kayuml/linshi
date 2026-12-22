@@ -12,7 +12,6 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_addValueChangeListener
 // @grant        GM_openInTab
-// @require      https://cdn.jsdelivr.net/npm/blueimp-md5@2.19.0/js/md5.min.js
 // @connect      jdforrepam.com
 // @connect      translate.googleapis.com
 // @connect      google.com
@@ -311,44 +310,310 @@
     }
 
     // ==================== 第三方评论功能 ====================
-    const JD_API_BASE = "https://jdforrepam.com/api";
-    
-    // 生成第三方 API 所需的签名
-    function buildJdSignature() {
-        const tsKey = "javdb_review_ts", signKey = "javdb_review_sign";
-        const n = Math.floor(Date.now() / 1e3);
-        if (n - (localStorage.getItem(tsKey) || 0) <= 20) return localStorage.getItem(signKey);
-        const salt = "71cf27bb3c0bcdf207b64abecddc970098c7421ee7203b9cdae54478478a199e7d5a6e1a57691123c1a931c057842fb73ba3b3c83bcd69c17ccf174081e3d8aa";
-        const hash = md5(`${n}${salt}`);
-        const sign = `${n}.lpw6vgqzsp.${hash}`;
-        localStorage.setItem(tsKey, n);
-        localStorage.setItem(signKey, sign);
-        return sign;
-    }
+    const JD_API_HOST = "https://jdforrepam.com";
 
-    // 请求评论数据
-    async function fetchReviews(movieId, page = 1, limit = 20) {
-        const url = `${JD_API_BASE}/v1/movies/${movieId}/reviews?page=${page}&sort_by=hotly&limit=${limit}`;
+    // 跟进 JAV-JHS 3.3.6.035：使用设备注册 + HMAC-SHA256 请求签名。
+    const jdApiSigner = new class {
+        constructor() {
+            this.initRegisterDeviceId = "zgderkluz0";
+            this.initRegisterDeviceSecret = "e1184d85e8e82e466ecc6d6932462eeae0ef6856f15288222234d107b1f812b6";
+            this.nonceKey = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+            this.userAgent = "Dart/3.14 (dart:io)";
+            this.textEncoder = new TextEncoder();
+            this._deviceCache = null;
+            this._devicePromise = null;
+        }
+        bytesToHex(buf) {
+            let hex = "";
+            for (const byte of new Uint8Array(buf)) hex += byte.toString(16).padStart(2, "0");
+            return hex;
+        }
+        async digestSha256Hex(text) {
+            const encoded = this.textEncoder.encode(text);
+            const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+            return this.bytesToHex(hashBuffer);
+        }
+        async createHmacHex(secret, canonical) {
+            const keyBytes = this.textEncoder.encode(secret);
+            const payloadBytes = this.textEncoder.encode(canonical);
+            const imported = await crypto.subtle.importKey("raw", keyBytes, {
+                name: "HMAC",
+                hash: "SHA-256"
+            }, false, ["sign"]);
+            const rawSig = await crypto.subtle.sign("HMAC", imported, payloadBytes);
+            return this.bytesToHex(rawSig);
+        }
+        createRandomNonce(length = 24) {
+            const rnd = crypto.getRandomValues(new Uint8Array(length));
+            let out = "";
+            for (let i = 0; i < length; i++) out += this.nonceKey[rnd[i] % this.nonceKey.length];
+            return out;
+        }
+        splitUrlAndQuery(fullUrl) {
+            const parsed = new URL(fullUrl);
+            const rawQuery = parsed.search ? parsed.search.slice(1) : "";
+            return {
+                path: parsed.pathname.startsWith("/api") ? parsed.pathname : "/api" + parsed.pathname,
+                query: rawQuery
+            };
+        }
+        async sign({ method, path, query = "", body = "", secret, deviceId }) {
+            const ts = Math.floor(Date.now() / 1000);
+            const nonce = this.createRandomNonce();
+            const bodyHash = await this.digestSha256Hex(body ?? "");
+            const canonical = [
+                "JD2",
+                method.toUpperCase(),
+                path,
+                query,
+                bodyHash,
+                String(ts),
+                nonce,
+                deviceId
+            ].join("\n");
+            const sign = await this.createHmacHex(secret, canonical);
+            return {
+                "x-jd-device": deviceId,
+                "x-jd-ts": String(ts),
+                "x-jd-nonce": nonce,
+                "x-jd-sign": sign
+            };
+        }
+        _normalizeDevice(data) {
+            if (!data || typeof data !== "object") return null;
+            const device_id = String(data.device_id || "").trim();
+            const device_secret = String(data.device_secret || "").trim();
+            return device_id && device_secret ? { device_id, device_secret } : null;
+        }
+        async registerDevice() {
+            const payload = {
+                platform: "android",
+                app_version: "official",
+                app_version_number: "1.9.44"
+            };
+            const bodyForSign = JSON.stringify(payload);
+            const signHeaders = await this.sign({
+                method: "POST",
+                path: "/api/v2/devices",
+                query: "",
+                body: bodyForSign,
+                secret: this.initRegisterDeviceSecret,
+                deviceId: this.initRegisterDeviceId
+            });
+            const res = await requestJdApi("POST", JD_API_HOST + "/api/v2/devices", {
+                ...signHeaders,
+                "x-jd-key": this.initRegisterDeviceId,
+                "user-agent": this.userAgent,
+                "content-type": "application/json"
+            }, bodyForSign);
+            if (!res || !res.success) {
+                throw new Error("[JavDB 签名] 设备注册失败: " + ((res && res.action) || "") + " " + ((res && res.message) || ""));
+            }
+            const device = this._normalizeDevice(res.data);
+            if (!device) throw new Error("[JavDB 签名] 设备注册响应缺少 device_id / device_secret");
+            this._deviceCache = device;
+            try {
+                localStorage.setItem("jhs_appDeviceData", JSON.stringify(device));
+            } catch (_) {}
+            return device;
+        }
+        async getDeviceInfo(forceRefresh = false) {
+            if (!forceRefresh) {
+                if (this._deviceCache) return this._deviceCache;
+                let cached = null;
+                try {
+                    const raw = localStorage.getItem("jhs_appDeviceData");
+                    cached = raw ? JSON.parse(raw) : null;
+                } catch (_) {}
+                cached = this._normalizeDevice(cached);
+                if (cached) {
+                    this._deviceCache = cached;
+                    return cached;
+                }
+            }
+            if (!this._devicePromise) {
+                this._devicePromise = this.registerDevice().finally(() => {
+                    this._devicePromise = null;
+                });
+            }
+            return this._devicePromise;
+        }
+        async getHeaders({ method = "GET", url, body = "", needToken = true } = {}) {
+            const device = await this.getDeviceInfo();
+            if (!device || !device.device_id || !device.device_secret) {
+                throw new Error("无法获取有效的设备信息");
+            }
+            const { path, query } = this.splitUrlAndQuery(url);
+            const headers = {
+                ...await this.sign({
+                    method,
+                    path,
+                    query,
+                    body,
+                    secret: device.device_secret,
+                    deviceId: device.device_id
+                }),
+                "user-agent": this.userAgent
+            };
+            const token = needToken ? localStorage.getItem("jhs_appAuthorization") : null;
+            if (token) headers.authorization = "Bearer " + token;
+            return headers;
+        }
+        clearDevice() {
+            this._deviceCache = null;
+            try {
+                localStorage.removeItem("jhs_appDeviceData");
+                localStorage.removeItem("jhs_jdsignature");
+                localStorage.removeItem("javdb_review_ts");
+                localStorage.removeItem("javdb_review_sign");
+            } catch (_) {}
+        }
+    };
+
+    // GM_xmlhttpRequest JSON 请求封装，同时保留 HTTP 状态以便在设备签名过期时重试。
+    function requestJdApi(method, url, headers = {}, data) {
         return new Promise((resolve, reject) => {
             GM_xmlhttpRequest({
-                method: 'GET',
-                url: url,
-                headers: {
-                    'jdSignature': buildJdSignature(),
-                    'Accept': 'application/json'
+                method,
+                url,
+                headers,
+                data,
+                responseType: "text",
+                onload: response => {
+                    let payload = null;
+                    try {
+                        payload = JSON.parse(response.responseText || "{}");
+                    } catch (error) {
+                        const parseError = new Error("API 响应解析失败");
+                        parseError.status = response.status;
+                        parseError.cause = error;
+                        reject(parseError);
+                        return;
+                    }
+                    if (response.status >= 200 && response.status < 300) {
+                        resolve(payload);
+                    } else {
+                        const requestError = new Error("API 请求失败: HTTP " + response.status);
+                        requestError.status = response.status;
+                        requestError.data = payload;
+                        reject(requestError);
+                    }
                 },
-                onload: res => {
-                    if (res.status >= 200 && res.status < 300) {
-                        try {
-                            const data = JSON.parse(res.responseText);
-                            resolve(data.data ? data.data.reviews || [] : []);
-                        } catch (e) { reject(new Error('解析评论数据失败')); }
-                    } else { reject(new Error(`请求评论失败: ${res.status}`)); }
-                },
-                onerror: () => reject(new Error('网络请求失败')),
-                ontimeout: () => reject(new Error('请求超时'))
+                onerror: () => reject(new Error("API 网络请求失败")),
+                ontimeout: () => reject(new Error("API 请求超时"))
             });
         });
+    }
+
+    async function requestSignedJdApi(url) {
+        let headers = await jdApiSigner.getHeaders({ method: "GET", url });
+        try {
+            return await requestJdApi("GET", url, headers);
+        } catch (error) {
+            // 设备签名被服务端拒绝时，重新注册设备后只重试一次。
+            if (error && (error.status === 401 || error.status === 403)) {
+                jdApiSigner.clearDevice();
+                await jdApiSigner.getDeviceInfo(true);
+                headers = await jdApiSigner.getHeaders({ method: "GET", url });
+                return requestJdApi("GET", url, headers);
+            }
+            throw error;
+        }
+    }
+
+    // 评论数据改为读取 JavDB 自身分页页面，避免继续依赖旧的 md5 签名评论接口。
+    function requestJavDbReviewPage(url) {
+        return new Promise((resolve, reject) => {
+            GM_xmlhttpRequest({
+                method: "GET",
+                url,
+                responseType: "text",
+                onload: response => {
+                    if (response.status >= 200 && response.status < 300) {
+                        resolve(response.responseText || "");
+                    } else {
+                        reject(new Error("请求评论页面失败: HTTP " + response.status));
+                    }
+                },
+                onerror: () => reject(new Error("评论页面网络请求失败")),
+                ontimeout: () => reject(new Error("评论页面请求超时"))
+            });
+        });
+    }
+
+    async function fetchReviews(movieId, page = 1, limit = 20) {
+        if (!movieId) return [];
+
+        const startIndex = (page - 1) * limit;
+        const startWebPage = Math.floor(startIndex / 10) + 1;
+        const endWebPage = Math.ceil((startIndex + limit) / 10);
+        const webPages = [];
+        for (let p = startWebPage; p <= endWebPage; p++) webPages.push(p);
+
+        const readSessionPage = key => {
+            try {
+                const raw = sessionStorage.getItem(key);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                return Array.isArray(parsed) ? parsed : null;
+            } catch (_) {
+                return null;
+            }
+        };
+
+        const pageMap = new Map();
+        const missingPages = [];
+        for (const p of webPages) {
+            const cached = readSessionPage("web_reviews_page_" + movieId + "_" + p);
+            if (cached && cached.length) pageMap.set(p, cached);
+            else missingPages.push(p);
+        }
+
+        if (missingPages.length) {
+            const javDbBase = window.location.origin.replace(/\/+$/, "");
+            const fetchedPages = await Promise.all(missingPages.map(async p => {
+                const html = await requestJavDbReviewPage(
+                    javDbBase + "/v/" + encodeURIComponent(movieId) + "/reviews/lastest?page=" + p
+                );
+                const doc = new DOMParser().parseFromString(html, "text/html");
+                const list = [];
+
+                doc.querySelectorAll("dl.review-items > dt.review-item").forEach(item => {
+                    const idMatch = (item.getAttribute("id") || "").match(/review-item-(\d+)/);
+                    const title = item.querySelector(".review-title");
+                    if (!title) return;
+
+                    const titleClone = title.cloneNode(true);
+                    titleClone.querySelectorAll(".report, .likes, .score-stars, .time").forEach(node => node.remove());
+
+                    list.push({
+                        id: idMatch ? Number(idMatch[1]) : (item.getAttribute("id") || ""),
+                        username: titleClone.textContent.replace(/\u00a0/g, " ").trim(),
+                        content: (item.querySelector(".content")?.textContent || "").trim(),
+                        score: title.querySelectorAll(".score-stars > i.icon-star:not(.gray)").length,
+                        created_at: (title.querySelector(".time")?.textContent || "").trim(),
+                        likes_count: parseInt(title.querySelector(".likes .likes-count")?.textContent || "0", 10) || 0,
+                        liked: false
+                    });
+                });
+
+                if (list.length) {
+                    try {
+                        sessionStorage.setItem("web_reviews_page_" + movieId + "_" + p, JSON.stringify(list));
+                    } catch (_) {}
+                }
+                return [p, list];
+            }));
+            fetchedPages.forEach(([p, list]) => pageMap.set(p, list));
+        }
+
+        const seen = new Set();
+        const offset = startIndex - 10 * (startWebPage - 1);
+        return webPages.flatMap(p => pageMap.get(p) || []).filter(item => {
+            if (!item.id || seen.has(item.id)) return false;
+            seen.add(item.id);
+            return true;
+        }).slice(offset, offset + limit);
     }
 
     // ---------- 辅助：HTML 转义，防止评论内容破坏结构 ----------
@@ -388,7 +653,7 @@
                     </button>
                 </div>
                 <span class="ht-review-user">${escapeHtml(review.username || '匿名用户')}</span>&nbsp;
-                <span class="ht-third-tag">三方</span>
+                <span class="ht-third-tag">补充</span>
                 ${stars}&nbsp;
                 <span class="time">${time}</span>
             </div>
@@ -472,27 +737,10 @@
 
     // 请求相关清单数据
     async function fetchRelatedLists(movieId, page = 1, limit = 20) {
-        const url = `${JD_API_BASE}/v1/lists/related?movie_id=${movieId}&page=${page}&limit=${limit}`;
-        return new Promise((resolve, reject) => {
-            GM_xmlhttpRequest({
-                method: 'GET',
-                url: url,
-                headers: {
-                    'jdSignature': buildJdSignature(),
-                    'Accept': 'application/json'
-                },
-                onload: res => {
-                    if (res.status >= 200 && res.status < 300) {
-                        try {
-                            const data = JSON.parse(res.responseText);
-                            resolve(data.data ? data.data.lists || [] : []);
-                        } catch (e) { reject(new Error('解析相关清单数据失败')); }
-                    } else { reject(new Error(`请求相关清单失败: ${res.status}`)); }
-                },
-                onerror: () => reject(new Error('网络请求失败')),
-                ontimeout: () => reject(new Error('请求超时'))
-            });
-        });
+        const url = JD_API_HOST + "/api/v1/lists/related?movie_id=" +
+            encodeURIComponent(movieId) + "&page=" + page + "&limit=" + limit;
+        const response = await requestSignedJdApi(url);
+        return response && response.data ? response.data.lists || [] : [];
     }
 
     // 格式化日期：完整显示 年-月-日 时:分:秒
@@ -1586,7 +1834,7 @@
             { key: 'retryButton', label: '显示重试按钮', desc: '显示手动重新翻译按钮（依赖「简体中文翻译」开关）' },
             { key: 'autoReload503', label: '503自动重载', desc: '检测到"503 Service Temporarily Unavailable"错误页时自动重载重试（限次防死循环）' },
             { key: 'downloadMark', label: '已下载标记', desc: '列表页封面添加✓标记按钮，并提供已下载列表（查看/添加/编辑/删除）' },
-            { key: 'loadReviews', label: '评论与磁链增强', desc: '补全原生短评用户名&具体发表时间、追加第三方评论，并对磁链列表进行卡片化排版美化' },
+            { key: 'loadReviews', label: '评论与磁链增强', desc: '补全原生短评用户名&具体发表时间、补充更多短评，并对磁链列表进行卡片化排版美化' },
             { key: 'loadRelated', label: '相关清单增强', desc: '在短评旁创建独立"相关清单"标签，通过API加载清单列表，支持分页加载' },
             { key: 'dialogOpenDetail', label: '弹窗方式打开页面', desc: '仅点击列表页「封面图片」时以居中弹窗(iframe)打开详情页；点击标题/日期等其他位置不受干预，Ctrl/⌘+点击仍在新标签页打开' },
             { key: 'hoverBigImg', label: '悬浮大图', desc: '鼠标悬停封面（影片列表/资讯卡片）时，浮动显示高清大图预览' },
