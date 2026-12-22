@@ -3871,7 +3871,13 @@
                 const isFc2 = fc2Number && imagePath.toLowerCase().includes('/' + fc2Number + '_1.');
                 const isLong = /-(?:1080p|demosaic)\.(?:jpe?g|png|webp)$/i.test(imagePath);
                 if (!isFc2 && !isLong) continue;
-                if (!screenshotTextHasCode(imagePath + ' ' + (img.getAttribute('alt') || '') + ' ' + carNum, carNum)) continue;
+                const alt = img.getAttribute('alt') || '';
+                if (isFc2) {
+                    if (!fc2Number || !String(carNum).match(/^FC2[\s_-]*(?:PPV[\s_-]*)?(\d+)$/i)?.[1] ||
+                        String(carNum).match(/^FC2[\s_-]*(?:PPV[\s_-]*)?(\d+)$/i)[1] !== fc2Number) continue;
+                } else if (!screenshotTextHasCode(imagePath + ' ' + alt, carNum)) {
+                    continue;
+                }
                 urls.push(imageUrl);
             }
             urls.sort((a, b) => Number(/-1080p\./i.test(b)) - Number(/-1080p\./i.test(a)));
