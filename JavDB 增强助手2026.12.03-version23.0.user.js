@@ -7874,8 +7874,51 @@
             .trim();
     }
 
+    // 列表标题中的 STRONG 用于显示番号，不参与翻译，但视觉上应与标题渐变保持一致。
+    // 通过可恢复的渐变 span 包裹其文本，不改变番号内容或原有 STRONG 结构。
+    function styleListCardStrongText(container) {
+        if (!container) return;
+        const strongElements = Array.from(container.querySelectorAll('strong'));
+        let styledCount = 0;
+
+        strongElements.forEach(strong => {
+            const walker = document.createTreeWalker(strong, NodeFilter.SHOW_TEXT, {
+                acceptNode: node => {
+                    if (!node.nodeValue) return NodeFilter.FILTER_REJECT;
+                    if (node.parentElement && node.parentElement.closest('.ms-translated-text')) {
+                        return NodeFilter.FILTER_REJECT;
+                    }
+                    return NodeFilter.FILTER_ACCEPT;
+                }
+            });
+            const textNodes = [];
+            let textNode;
+            while (textNode = walker.nextNode()) textNodes.push(textNode);
+
+            textNodes.forEach(originalNode => {
+                if (!originalNode.parentNode || !originalNode.nodeValue) return;
+                const span = document.createElement('span');
+                span.className = 'ms-translated-text';
+                span.textContent = originalNode.nodeValue;
+                span.dataset.msOriginalText = originalNode.nodeValue;
+                originalNode.parentNode.replaceChild(span, originalNode);
+                styledCount++;
+            });
+        });
+
+        if (styledCount) {
+            msTranslationDebug('style.list_card_number_applied', {
+                count: styledCount,
+                numbers: strongElements.map(el => el.textContent),
+                containerClass: container.className || container.tagName
+            });
+        }
+    }
+
     // ---------- 【核心修复】列表项专用：提取文本并强制补空格 ----------
     function extractListItemText(container) {
+        // STRONG 番号仍排除在翻译队列之外，但补上与标题一致的渐变样式。
+        styleListCardStrongText(container);
         const nodesWithSpaceFlag = []; // 存储 { node, needsLeadingSpace }
         
         const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
