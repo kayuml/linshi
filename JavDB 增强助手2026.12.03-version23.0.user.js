@@ -1,6 +1,6 @@
 // ==UserScript==  
 // @name         JavDB 增强助手
-// @namespace    
+// @namespace    https://admin.com
 // @version      2026.12.03-version23.0
 // @description  JavDB 全站增强：① 深度汉化——繁简转换 + 内置谷歌翻译引擎（防缓存污染/并发限流/风控验证弹窗·新标签页验证·跨标签页联动恢复/残料二次翻译/季集转换），覆盖标题、资讯与关联列表；② 预览升级——DMM/FANZA 高画质预告片解析与一键画质切换、详情页长缩略图、封面就地播放、悬浮大图、大屏居中播放器；③ 浏览体验——自动关闭年龄验证、自动关闭应用推广横幅、会员封面修复、原标题显示、主题自适应复制按钮、分页优化与跳页、毛玻璃搜索栏、链接新窗口、弹窗打开详情、域名自动重写、503 自动重试；④ 数据管理——评论与磁链增强、相关清单绕过 VIP、已下载标记与管理、本地/WebDAV 备份；⑤ 演员档案——详情页女优信息三组标签速览、演员页双行资料卡，支持别名穿透与本地缓存，全功能可开关
 // @author       admin
@@ -36,7 +36,7 @@
         translation: true,           // 简体中文翻译（默认开启）
         autoClickAge: true,          // 自动关闭年龄验证（默认开启）
         hideBanner: true,            // 自动关闭应用推广横幅（默认开启，键名沿用 hideBanner 以兼容旧配置）
-        hideVipItems: false,
+        hideVipItems: false,         // 隐藏会员专属菜单
         hideFooter: false,           // 隐藏页脚导航
         hideFloatButtons: false,     // 隐藏悬浮按钮
         hidePaymentLog: false,       // 隐藏支付记录
@@ -3694,94 +3694,6 @@
         if (config.hideBanner) {    
             styles += "aside.app-banner, nav.app-desktop-banner { display: none !important; }";    
         }
-
-        // 立即通过 CSS 隐藏年龄验证弹窗（透明化、禁止用户交互），防止新开标签页时短暂显示    
-        if (config.autoClickAge) {    
-            styles += "div.modal.is-active.over18-modal { opacity: 0 !important; pointer-events: none !important; }";    
-        }    
-  
-        // 立即通过 CSS 隐藏会员专属控件相关清单、可播放、中字可播放（彻底隐藏），防止刷新时短暂显示
-        if (config.hideVipItems) {    
-            styles += `
-                li[data-movie-tab-target="listTab"] { display: none !important; }
-                li > a[href*="?f=playable"] { display: none !important; }
-                a.button.is-small[href*="vft=4"][href*="vst=3"] { display: none !important; }
-                a.button.is-small[href*="vft=5"][href*="vst=3"] { display: none !important; }
-                /* LTX 破解属 VIP 功能，一并隐藏 */
-                a.button.is-small[href*="vft=7"][href*="vst=3"] { display: none !important; }
-                a.button.is-small[href*="vft=6"]:not([href*="vst"]) { display: none !important; }
-            `;
-            // 当"评论与磁链增强"开启时，不隐藏‘更多短评需VIP或App查看’控件
-            if (!config.loadReviews) {    
-                styles += "dt.review-item.more.has-text-link { display: none !important; }";    
-            }
-        }    
-  
-        // 立即通过 CSS 隐藏页脚导航栏（彻底隐藏），防止刷新时短暂显示    
-        if (config.hideFooter) {    
-            styles += "nav#footer.navbar { display: none !important; }";    
-        }    
-  
-        // 立即通过 CSS 隐藏右下角悬浮按钮"磁链下载"、"TOP"（彻底隐藏），防止刷新时短暂显示    
-        if (config.hideFloatButtons) {    
-            styles += "div.float-buttons { display: none !important; }";    
-        }
-  
-        // 立即通过 CSS 隐藏支付记录链接（彻底隐藏），防止刷新时短暂显示    
-        if (config.hidePaymentLog) {    
-            styles += 'a[href="/users/transaction_logs"] { display: none !important; }';    
-        }    
-  
-        // 立即通过 CSS 隐藏成为VIP及其前缀逗号和空格（彻底隐藏），防止刷新时短暂显示    
-        if (config.hideVipLink) {    
-            styles += 'a[href="/plans"]{display:none!important}';    
-        }    
-  
-        // 立即通过 CSS 隐藏顶部"反馈"入口（彻底隐藏），防止刷新时短暂显示    
-        if (config.hideFeedback) {    
-            styles += 'a[href="/feedbacks/new"] { display: none !important; }';    
-        }    
-  
-        // 立即通过 CSS 隐藏顶部"ThePornDude"入口（彻底隐藏），防止刷新时短暂显示    
-        if (config.hideTheporndude) {    
-            styles += 'a[href="https://theporndude.com/zh"] { display: none !important; }';    
-        }
-        
-        // 立即通过 CSS 隐藏顶部"AI色色女友💋"入口（彻底隐藏），防止刷新时短暂显示    
-        if (config.hideAISexyGirlfriend) {
-            document.querySelectorAll('a.navbar-item').forEach(a => {
-                if (a.textContent.includes('AI色色女友')) {
-                    a.style.display = 'none';
-                }
-            });
-        }
-        
-        // 立即通过 CSS 隐藏顶部全局条和磁链页顶部功能区（彻底隐藏），防止刷新时短暂显示
-        if (config.hideTopNavExtras) {
-            styles += `
-                /* 顶部全局条：域名、App、公告 */
-                nav.sub-header { display: none !important; }
-                /* 磁链页顶部功能区：官方App/加入TG频道推广按钮 */
-                div.top-meta { display: none !important; }
-            `;
-        }
-  
-        // 立即通过 CSS 隐藏搜索栏下方的热搜关键词区域（彻底隐藏），防止刷新时短暂显示
-        if (config.hideSearchKeywords) {
-            styles += `
-                div.search-recent-keywords {
-                    display: none !important;
-                }
-            `;
-        }
-
-        // 立即通过 CSS 隐藏提交磁链控件（彻底隐藏），防止刷新时短暂显示
-        if (config.hideMagnetSubmit) {
-            styles += `
-                div.submit-magnet { display: none !important; }
-                a.navbar-item[href="/users/magnet_submissions"] { display: none !important; }
-            `;
-        }
         
         // 为分页样式优化并添加跳转到指定页码功能，按钮风格自动适配网站主题(light/dark/auto）  
         if (config.paginationJump) {    
@@ -4081,7 +3993,7 @@
   
     // 繁体到简体的映射
     const translations = {
-        "類別": "类别",
+        "JavDB 成人影片數據庫": "JavDB 成人影片数据库",
         // 添加更多需要替换的词语
     };  
   
