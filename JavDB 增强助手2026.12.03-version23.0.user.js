@@ -7918,6 +7918,25 @@
         return nodesWithSpaceFlag;
     }
 
+    // 原文与译文相同的可见标题节点也应用统一渐变，避免同一标题出现局部灰色文字。
+    function styleUnchangedListTitleText(ref, reason) {
+        if (!ref || ref.type !== 'text' || !ref.node || !ref.node.parentNode) return false;
+        const titleContainer = ref.item && ref.item.querySelector('.video-title, .article-title');
+        if (!titleContainer || !titleContainer.contains(ref.node)) return false;
+
+        const span = document.createElement('span');
+        span.className = 'ms-translated-text';
+        span.textContent = ref.original;
+        span.dataset.msOriginalText = ref.original;
+        ref.node.parentNode.replaceChild(span, ref.node);
+        msTranslationDebug('result.same_text_styled', {
+            sourceText: ref.original,
+            itemHref: ref.item.getAttribute('href') || '',
+            reason
+        });
+        return true;
+    }
+
     // ---------- 创建统一标题容器（影片详情专用） ----------
     function createMovieTitleWrapper(originalTitleEl, translatedText) {
         if (originalTitleEl.nextElementSibling && 
@@ -8453,7 +8472,10 @@
                                 if (translated.trim() === ref.original.trim()) {
                                     outcome.same = true;
                                     if (ref.type === 'attribute-title') outcome.attributeSame = true;
-                                    else outcome.visibleSame = true;
+                                    else {
+                                        outcome.visibleSame = true;
+                                        styleUnchangedListTitleText(ref, 'identical_after_explicit_ja_retry');
+                                    }
                                     msTranslationDebug('result.rejected_as_same', {
                                         index: i,
                                         type: ref.type,
@@ -8467,7 +8489,10 @@
                             } else {
                                 outcome.same = true;
                                 if (ref.type === 'attribute-title') outcome.attributeSame = true;
-                                else outcome.visibleSame = true;
+                                else {
+                                    outcome.visibleSame = true;
+                                    styleUnchangedListTitleText(ref, 'identical_to_source');
+                                }
                                 msTranslationDebug('result.rejected_as_same', {
                                     index: i,
                                     type: ref.type,
