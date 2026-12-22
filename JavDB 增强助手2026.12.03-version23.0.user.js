@@ -896,13 +896,20 @@
             return s;
         };
 
+        // 体重仅在包含实际数值时展示，兼容旧缓存中的“― lb”等无数据占位符。
+        const cleanWeight = raw => {
+            const value = String(raw || '').trim();
+            return /\d+(?:\.\d+)?/u.test(value) ? value : '';
+        };
+
         // 影片详情页：三组标签 ① 生日+年龄 ② 身高+体重 ③ 三围+罩杯（带 cm），下排完整显示
         const buildTags = info => {
             const birthday = cleanBirthday(info.birthday);
             const threeSize = withCm(info.threeSize);
+            const weight = cleanWeight(info.weight);
             return [
                 [birthday, info.age],
-                [info.height, info.weight],
+                [info.height, weight],
                 [threeSize, info.braSize]
             ]
                 .map(group => group.filter(Boolean).join(' '))
@@ -1211,7 +1218,8 @@
                 const parts = value.split("/").map(part => part.trim()).filter(Boolean);
                 const current = parts.slice().reverse().find(part => /\d+(?:\.\d+)?\s*kg\b/iu.test(part)) ||
                     parts[parts.length - 1] || "";
-                if (!isMissing(current)) {
+                // 只接受包含实际数值的体重；“― lb”等仅有单位/占位符的内容视为缺失。
+                if (!isMissing(current) && /\d+(?:\.\d+)?/u.test(current)) {
                     weight = /\bkg\b/iu.test(current) ? current.replace(/\s*kg\b/iu, " kg") : current;
                 }
                 continue;
