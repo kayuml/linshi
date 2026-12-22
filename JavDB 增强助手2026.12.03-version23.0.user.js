@@ -5817,14 +5817,13 @@
   
     // 遍历页面中的所有文本节点进行替换（跳过谷歌翻译保护的元素）
     function translateTextNodes(node) {
-        if (!config.translation) return;
-        // 资讯卡片仅由 Google 翻译器处理 .article-title；本地词库跳过整张资讯卡片。
-        if (node.nodeType === Node.ELEMENT_NODE && node.closest && node.closest('.article-item')) return;
-        if (node.nodeType === Node.TEXT_NODE && node.parentElement && node.parentElement.closest('.article-item')) return;
-        // 跳过已被谷歌翻译标记保护的元素及其子树
-        if (node.nodeType === Node.ELEMENT_NODE && node.dataset && node.dataset.msProtected === 'true') {
-            return;
-        }
+        if (!config.translation || !node) return;
+        // 资讯卡片由 Google 翻译器处理；同时尊重受保护祖先，支持只扫描新增子树。
+        if (node.nodeType === Node.ELEMENT_NODE &&
+            node.closest && node.closest('.article-item, [data-ms-protected="true"]')) return;
+        if (node.nodeType === Node.TEXT_NODE && node.parentElement &&
+            node.parentElement.closest('.article-item, [data-ms-protected="true"]')) return;
+
         if (node.nodeType === Node.TEXT_NODE) {
             const current = node.nodeValue || '';
             if (node.__javdbTranslationOutput !== current) {
@@ -8738,10 +8737,22 @@
 
 
     // 监听 DOM 变化，处理动态加载的内容 - 恢复原版的高频监听实现
+    // DOM 变化翻译任务合并：避免高频动态更新时堆积重复的 500ms 定时任务。
+    let msDomTranslationTimer = null;
+    // 详情增强节流计时器必须位于观察器回调之外，才能跨回调共享。
+    let jhsDetailEnhanceTimer = null;
+
     function observeDOMChanges() {
-        const observer = new MutationObserver(() => {
+        const observer = new MutationObserver((mutations) => {
             if (config.translation) {
-                translateTextNodes(document.body);
+                // 本地词库只处理本轮新增节点，不再因每次 DOM 变化反复扫描整个 document.body。
+                mutations.forEach(mutation => {
+                    mutation.addedNodes.forEach(addedNode => {
+                        if (addedNode.nodeType === Node.ELEMENT_NODE || addedNode.nodeType === Node.TEXT_NODE) {
+                            translateTextNodes(addedNode);
+                        }
+                    });
+                });
                 translatePlaceholders();
                 translateTitle();
                 translateButtonValues();
@@ -8778,9 +8789,12 @@
             if (config.openNewTab) {
                 applyOpenInNewTab(); 
             }
-            // 内置谷歌翻译增强（在本地词典之后执行，共用翻译开关）
-            if (config.translation) {
-                setTimeout(runMsTranslation, 500);
+            // 内置谷歌翻译增强（共用翻译开关）；同一时间最多保留一个待执行任务。
+            if (config.translation && !msDomTranslationTimer) {
+                msDomTranslationTimer = setTimeout(() => {
+                    msDomTranslationTimer = null;
+                    runMsTranslation();
+                }, 500);
             }
             
             // --- 动态加载时补充已下载标记按钮 ---
@@ -8800,7 +8814,6 @@
             // 本身会引发 video 元素 DOM/缓冲变动 → 再次触发本回调 → 反复增强重新拉流，形成
             // "观察→改DOM→再观察"的高频循环拖垮页面。现改为节流+微任务化：每 800ms 最多执行一轮，
             // 且放入 requestIdleCallback/setTimeout 与观察器回调解耦，杜绝同步级联触发。
-            let jhsDetailEnhanceTimer = null;
             const runDetailEnhancements = () => {
                 if (jhsDetailEnhanceTimer) return;
                 jhsDetailEnhanceTimer = setTimeout(() => {
