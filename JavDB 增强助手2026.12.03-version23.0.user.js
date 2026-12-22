@@ -3627,33 +3627,91 @@
 
     async function getJavStoreScreenShot(carNum) {
         const q = carNum.toLowerCase().replace('fc2-', '');
-        const searchUrl = `https://javstore.net/search?q=${q}`;
+        const searchUrl = `https://javstore.net/search?q=${encodeURIComponent(q)}`;
         const html = await gmHttpGet(searchUrl);
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const tempCarNum = carNum.toLowerCase().replace(/fc2-(ppv-)?/g, '').replace(/-/g, '');
         let detailPageUrl = null;
-        const itemList = doc.querySelectorAll('main .grid a');
+        // 兼容 JavStore 搜索页不同版本的卡片结构。
+        const itemList = doc.querySelectorAll('main .grid a, main article a[href], main a[href*=".html"]');
         for (const a of itemList) {
             const href = a.getAttribute('href') || '';
-            if (href.toLowerCase().replace(/fc2-(ppv-)?/g, '').replaceAll('-', '').includes(tempCarNum)) {
+            if (href.toLowerCase().replace(/fc2-(ppv-)?/g, '').replace(/-/g, '').includes(tempCarNum)) {
                 detailPageUrl = new URL(href, 'https://javstore.net').href;
                 break;
             }
         }
         if (!detailPageUrl) throw new Error('JavStore 查询番号失败: ' + carNum);
+
         const detailHtml = await gmHttpGet(detailPageUrl);
         const detailDoc = new DOMParser().parseFromString(detailHtml, 'text/html');
-        let imgUrl = '';
-        // 原逻辑：优先取 "CLICK HERE" 链接 href，其次取 _s.jpg 缩略图地址；再把 .th 还原为原图
-        for (const a of detailDoc.querySelectorAll('a')) {
-            if ((a.textContent || '').includes('CLICK HERE')) { imgUrl = a.getAttribute('href') || ''; break; }
+        const normalizeImageUrl = raw => {
+            if (!raw) return '';
+            try {
+                const url = new URL(raw.trim(), detailPageUrl);
+                if (!['http:', 'https:'].includes(url.protocol)) return '';
+                // JavStore 的缩略图原图地址通常只需移除文件扩展名前的 .th。
+                url.pathname = url.pathname.replace(/\.th(?=\.[a-z0-9]+$)/i, '');
+                return url.href;
+            } catch (e) {
+                return '';
+            }
+        };
+        const candidates = [];
+        const addCandidate = (raw, source, hint = '') => {
+            const url = normalizeImageUrl(raw);
+            if (!url) return;
+            const path = new URL(url).pathname;
+            if (!/\.(?:jpe?g|png|webp|gif|avif)$/i.test(path)) return;
+            const normalized = (url + ' ' + hint).toLowerCase().replace(/[^a-z0-9]/g, '');
+            const hasCode = !!tempCarNum && normalized.includes(tempCarNum);
+            const isSmall = /(?:_s|-s|\.th)\.(?:jpe?g|png|webp)$/i.test(raw);
+            const score = (hasCode ? 100 : 0) + (source === 'click-here' ? 80 : 0) +
+                (source === 'anchor-image' ? 40 : 0) + (isSmall ? 20 : 0) +
+                (source === 'article-image' ? 10 : 0);
+            candidates.push({ url, score });
+        };
+
+        // 1. 显式原图链接优先；不再依赖文本必须包含完整大写的 CLICK HERE。
+        for (const a of detailDoc.querySelectorAll('a[href]')) {
+            const label = (a.textContent || '').trim();
+            const href = a.getAttribute('href') || '';
+            if (/^click\s*here!?$/i.test(label) || /click\s*here/i.test(a.getAttribute('title') || '')) {
+                addCandidate(href, 'click-here', label + ' ' + (a.getAttribute('title') || ''));
+            } else if (a.querySelector('img') && /\.(?:jpe?g|png|webp|gif|avif)(?:[?#]|$)/i.test(href)) {
+                addCandidate(href, 'anchor-image', label + ' ' + (a.getAttribute('title') || ''));
+            }
         }
-        if (!imgUrl) {
-            const sImg = detailDoc.querySelector("img[src*='_s.jpg']");
-            if (sImg) imgUrl = sImg.getAttribute('src') || '';
+
+        // 2. 兼容普通 src、延迟加载属性以及 srcset；JHS 同样会检查文章/main 内的图片。
+        const imageRoot = detailDoc.querySelector('main article') ||
+            detailDoc.querySelector('main') || detailDoc;
+        for (const img of imageRoot.querySelectorAll('img')) {
+            const hint = [img.getAttribute('alt'), img.getAttribute('title')].filter(Boolean).join(' ');
+            for (const attr of ['src', 'data-src', 'data-original', 'data-lazy-src', 'data-original-src']) {
+                addCandidate(img.getAttribute(attr), 'article-image', hint);
+            }
+            const srcset = img.getAttribute('srcset') || img.getAttribute('data-srcset') || '';
+            if (srcset) {
+                const entries = srcset.split(',').map(part => part.trim()).filter(Boolean);
+                const best = entries.map(entry => {
+                    const pieces = entry.split(/\s+/);
+                    const descriptor = pieces[1] || '';
+                    const amount = parseFloat(descriptor) || 0;
+                    return { url: pieces[0], amount };
+                }).sort((a, b) => b.amount - a.amount)[0];
+                if (best) addCandidate(best.url, 'article-image', hint);
+            }
         }
-        if (!imgUrl) throw new Error('JavStore 解析预览图失败: ' + carNum);
-        return imgUrl.replace('.th', '');
+
+        if (!candidates.length) throw new Error('JavStore 解析预览图失败: ' + carNum);
+        // 同一地址去重后按番号线索、显式原图链接及缩略图特征排序。
+        const unique = new Map();
+        for (const item of candidates) {
+            const previous = unique.get(item.url);
+            if (!previous || item.score > previous.score) unique.set(item.url, item);
+        }
+        return [...unique.values()].sort((a, b) => b.score - a.score)[0].url;
     }
 
     async function getScreenshot(carNum) {
