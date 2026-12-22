@@ -3804,6 +3804,84 @@
         throw new Error('JavStore 图片候选均已失效或无法加载: ' + carNum);
     }
 
+    // ---------- 长缩略图备用来源：ProjectJav / JavFree（按 JHS 7.0.3 的页面结构） ----------
+    function screenshotTextHasCode(text, carNum) {
+        const clean = value => String(value || '').normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const code = clean(carNum);
+        const value = clean(text);
+        return !!code && value.includes(code);
+    }
+
+    function trustedScreenshotUrl(raw, baseUrl, host) {
+        try {
+            const url = new URL(String(raw || '').trim(), baseUrl);
+            if (url.protocol !== 'https:' || url.username || url.password ||
+                !(url.hostname === host || url.hostname.endsWith('.' + host))) return '';
+            return url.href;
+        } catch (e) {
+            return '';
+        }
+    }
+
+    async function fetchProjectJavScreenshot(carNum) {
+        const searchUrl = 'https://projectjav.com/?searchTerm=' + encodeURIComponent(carNum);
+        const searchHtml = await gmHttpGet(searchUrl);
+        const searchDoc = new DOMParser().parseFromString(String(searchHtml || ''), 'text/html');
+        const links = [...searchDoc.querySelectorAll('a[href*="/movie/"]')];
+        for (const link of links.slice(0, 20)) {
+            const detailUrl = trustedScreenshotUrl(link.getAttribute('href'), searchUrl, 'projectjav.com');
+            if (!detailUrl || !screenshotTextHasCode(detailUrl + ' ' + link.textContent, carNum)) continue;
+            const detailHtml = await gmHttpGet(detailUrl);
+            const detailDoc = new DOMParser().parseFromString(String(detailHtml || ''), 'text/html');
+            const heading = detailDoc.querySelector('main h1, h1')?.textContent || '';
+            if (!screenshotTextHasCode(heading + ' ' + detailUrl, carNum)) continue;
+            const movieId = new URL(detailUrl).pathname.match(/-(\d+)$/)?.[1];
+            if (!movieId) continue;
+            for (const img of detailDoc.querySelectorAll('main img, .movie-screenshot img')) {
+                const raw = img.closest('a[href]')?.getAttribute('href') || img.getAttribute('data-src') || img.getAttribute('src') || '';
+                const imageUrl = trustedScreenshotUrl(raw, detailUrl, 'projectjav.com');
+                if (!imageUrl) continue;
+                const imagePath = new URL(imageUrl).pathname;
+                if (!imagePath.toLowerCase().startsWith('/data/screenshots/' + movieId + '.')) continue;
+                if (await probeJavStoreImage(imageUrl)) return imageUrl;
+            }
+        }
+        throw new Error('ProjectJav 未找到可用长缩略图');
+    }
+
+    async function fetchJavFreeScreenshot(carNum) {
+        const searchUrl = 'https://javfree.me/search/' + encodeURIComponent(carNum) + '/';
+        const searchHtml = await gmHttpGet(searchUrl);
+        const searchDoc = new DOMParser().parseFromString(String(searchHtml || ''), 'text/html');
+        const links = [...searchDoc.querySelectorAll('.entry-title a[href]')];
+        for (const link of links.slice(0, 20)) {
+            const detailUrl = trustedScreenshotUrl(link.getAttribute('href'), searchUrl, 'javfree.me');
+            if (!detailUrl || !screenshotTextHasCode(detailUrl + ' ' + link.textContent, carNum)) continue;
+            const detailHtml = await gmHttpGet(detailUrl);
+            const detailDoc = new DOMParser().parseFromString(String(detailHtml || ''), 'text/html');
+            const heading = detailDoc.querySelector('article h1.entry-title, h1.entry-title')?.textContent || '';
+            if (!screenshotTextHasCode(heading + ' ' + detailUrl, carNum)) continue;
+            const urls = [];
+            const fc2Number = String(carNum).match(/^FC2[\s_-]*(?:PPV[\s_-]*)?(\d+)$/i)?.[1];
+            for (const img of detailDoc.querySelectorAll('.entry-content img')) {
+                const raw = img.getAttribute('data-src') || img.getAttribute('src') || '';
+                const imageUrl = trustedScreenshotUrl(raw, detailUrl, 'javfree.me');
+                if (!imageUrl) continue;
+                const imagePath = new URL(imageUrl).pathname;
+                const isFc2 = fc2Number && imagePath.toLowerCase().includes('/' + fc2Number + '_1.');
+                const isLong = /-(?:1080p|demosaic)\.(?:jpe?g|png|webp)$/i.test(imagePath);
+                if (!isFc2 && !isLong) continue;
+                if (!screenshotTextHasCode(imagePath + ' ' + (img.getAttribute('alt') || '') + ' ' + carNum, carNum)) continue;
+                urls.push(imageUrl);
+            }
+            urls.sort((a, b) => Number(/-1080p\./i.test(b)) - Number(/-1080p\./i.test(a)));
+            for (const imageUrl of urls) {
+                if (await probeJavStoreImage(imageUrl)) return imageUrl;
+            }
+        }
+        throw new Error('JavFree 未找到可用长缩略图');
+    }
+
     async function getScreenshot(carNum) {
         carNum = (carNum || '').toUpperCase();
         let cacheData = {};
@@ -3826,13 +3904,28 @@
         getScreenshot._pending = getScreenshot._pending || {};
         if (getScreenshot._pending[carNum]) return getScreenshot._pending[carNum];
         const task = (async () => {
-            const imgUrl = await getJavStoreScreenShot(carNum);
-            if (!imgUrl) throw new Error('未获取到缩略图地址');
-            const finalUrl = normalizeJavStoreImageUrl(imgUrl);
-            if (!finalUrl) throw new Error('缩略图地址无效');
-            cacheData[carNum] = finalUrl;
-            localStorage.setItem(SCREENSHOT_CACHE_KEY, JSON.stringify(cacheData));
-            return finalUrl;
+            const providers = [
+                { name: 'JavStore', fetch: () => getJavStoreScreenShot(carNum) },
+                { name: 'ProjectJav', fetch: () => fetchProjectJavScreenshot(carNum) },
+                { name: 'JavFree', fetch: () => fetchJavFreeScreenshot(carNum) }
+            ];
+            const failures = [];
+            for (const provider of providers) {
+                try {
+                    const imgUrl = await provider.fetch();
+                    const finalUrl = normalizeJavStoreImageUrl(imgUrl);
+                    if (!finalUrl || !await probeJavStoreImage(finalUrl)) throw new Error('图片地址无法加载');
+                    cacheData[carNum] = finalUrl;
+                    localStorage.setItem(SCREENSHOT_CACHE_KEY, JSON.stringify(cacheData));
+                    console.info('[JavDB增强助手] 长缩略图获取成功:', provider.name, finalUrl);
+                    return finalUrl;
+                } catch (e) {
+                    const message = e && e.message ? e.message : String(e);
+                    failures.push(provider.name + ': ' + message);
+                    console.warn('[JavDB增强助手] 长缩略图来源失败，尝试下一个来源:', provider.name, message);
+                }
+            }
+            throw new Error('长缩略图获取失败: ' + failures.join(' | '));
         })();
         getScreenshot._pending[carNum] = task;
         try { return await task; } finally { delete getScreenshot._pending[carNum]; }
