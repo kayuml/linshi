@@ -5331,6 +5331,13 @@
         // 添加更多需要替换的词语
     };  
   
+    // Google 翻译详细诊断：仅在控制面板「开发者模式」开启时输出，与 linshi-red 使用相同的 gated logger 方式。
+    function msTranslationDebug(event, details, level = 'debug') {
+        if (!config.developerModeEnabled) return;
+        const method = typeof console[level] === 'function' ? console[level] : console.debug;
+        method.call(console, '[JavDB][翻译诊断][' + event + ']', details === undefined ? '' : details);
+    }
+
     // Google 翻译状态可视化：使用独立 data 属性，不改变原有 data-ms-translated 调度状态。
     const JAVDB_MS_STATUS_CLASSES = {
         pending: 'javdb-ms-status-pending',
@@ -5422,10 +5429,24 @@
         if (!status || status === 'done') {
             el.removeAttribute('data-javdb-ms-status');
             el.removeAttribute('data-javdb-ms-status-msg');
+            msTranslationDebug('status.clear', {
+                tag: el.tagName,
+                id: el.id || '',
+                classes: typeof el.className === 'string' ? el.className : '',
+                connected: !!el.isConnected
+            });
         } else {
             el.setAttribute('data-javdb-ms-status', status);
             if (message) el.setAttribute('data-javdb-ms-status-msg', message);
             else el.removeAttribute('data-javdb-ms-status-msg');
+            msTranslationDebug('status.set', {
+                tag: el.tagName,
+                id: el.id || '',
+                classes: typeof el.className === 'string' ? el.className : '',
+                status,
+                message: message || '',
+                connected: !!el.isConnected
+            });
         }
         applyMsStatusDecoration(el);
         scheduleMsStatusRefresh();
@@ -5485,12 +5506,25 @@
     }
 
     function retryFailedMsTranslations(isManual) {
-        if (!config.translation) return;
+        if (!config.translation) {
+            msTranslationDebug('retry.skipped', { reason: 'translation_disabled' });
+            return;
+        }
         if (isManual !== false) {
             clearTimeout(msAutoRetryTimer);
             msAutoRetryRound = 0;
         }
         const failed = Array.from(document.querySelectorAll('[data-javdb-ms-status="failed"]'));
+        msTranslationDebug('retry.started', {
+            manual: isManual !== false,
+            failedCount: failed.length,
+            targets: failed.map(el => ({
+                tag: el.tagName,
+                classes: typeof el.className === 'string' ? el.className : '',
+                href: el.getAttribute('href') || '',
+                message: el.getAttribute('data-javdb-ms-status-msg') || ''
+            }))
+        });
         failed.forEach(el => {
             el.removeAttribute('data-ms-translated');
             el.removeAttribute('data-javdb-ms-done');
@@ -7168,23 +7202,65 @@
     function getMsCache() {
         try {
             const raw = localStorage.getItem(MS_CACHE_KEY);
-            if (!raw) return {};
+            if (!raw) {
+                msTranslationDebug('cache.loaded', {
+                    storagePresent: false,
+                    expectedVersion: MS_CACHE_VERSION,
+                    entries: 0
+                });
+                return {};
+            }
             const parsed = JSON.parse(raw);
-            if (parsed.__version !== MS_CACHE_VERSION) {
+            const storedVersion = parsed && parsed.__version;
+            if (storedVersion !== MS_CACHE_VERSION) {
                 localStorage.removeItem(MS_CACHE_KEY);
+                msTranslationDebug('cache.version_reset', {
+                    storedVersion: storedVersion || null,
+                    expectedVersion: MS_CACHE_VERSION,
+                    reason: 'cache_version_mismatch'
+                }, 'warn');
                 return { __version: MS_CACHE_VERSION };
             }
+            msTranslationDebug('cache.loaded', {
+                storagePresent: true,
+                storedVersion,
+                expectedVersion: MS_CACHE_VERSION,
+                entries: Object.keys(parsed).filter(key => key !== '__version').length
+            });
             return parsed;
-        } catch(e) { return {}; }
+        } catch (error) {
+            msTranslationDebug('cache.parse_error', {
+                message: error && error.message,
+                cacheKey: MS_CACHE_KEY
+            }, 'warn');
+            return {};
+        }
     }
 
     function setMsCache(cache) {
         try {
             cache.__version = MS_CACHE_VERSION;
             const keys = Object.keys(cache).filter(k => k !== '__version');
-            if (keys.length > 2000) keys.slice(0, 500).forEach(k => delete cache[k]);
+            let removed = 0;
+            if (keys.length > 2000) {
+                const stale = keys.slice(0, 500);
+                stale.forEach(k => delete cache[k]);
+                removed = stale.length;
+                msTranslationDebug('cache.evicted', {
+                    removed,
+                    remaining: Object.keys(cache).filter(key => key !== '__version').length
+                });
+            }
             localStorage.setItem(MS_CACHE_KEY, JSON.stringify(cache));
-        } catch(e) {}
+            msTranslationDebug('cache.saved', {
+                entries: Object.keys(cache).filter(key => key !== '__version').length
+            });
+        } catch (error) {
+            msTranslationDebug('cache.save_error', {
+                message: error && error.message,
+                cacheKey: MS_CACHE_KEY
+            }, 'warn');
+        }
     }
 
     // ==================== 风控验证弹窗（同步自 Hypnotube 简体中文化 v8.0.8） ====================
@@ -7361,12 +7437,24 @@
 
     // ---------- 批量翻译（Google 终极版：并发限流 + 风控验证弹窗 + 缓存防污染） ----------
     async function msTranslateBatch(texts) {
-        if (!texts.length) return [];
+        if (!texts.length) {
+            msTranslationDebug('request.batch_skipped', { reason: 'empty_input' });
+            return [];
+        }
 
         const cache = getMsCache();
         const results = new Array(texts.length).fill(null);
         const uncachedTexts = [];
         const uncachedIndices = [];
+        const cacheStats = { dictionaryHits: 0, cacheHits: 0, cacheMisses: 0 };
+
+        msTranslationDebug('request.batch_started', {
+            inputCount: texts.length,
+            developerModeEnabled: !!config.developerModeEnabled,
+            networkDictionaryEnabled: !!(config.developerModeEnabled && config.devUseNetworkDict),
+            cacheEntries: Object.keys(cache).filter(key => key !== '__version').length,
+            inputTexts: texts
+        });
 
         texts.forEach((text, i) => {
             const localResult = (config.developerModeEnabled && config.devUseNetworkDict)
@@ -7374,15 +7462,47 @@
                 : text;
             if (localResult !== text) {
                 results[i] = localResult;
+                cacheStats.dictionaryHits++;
+                msTranslationDebug('dictionary.hit', {
+                    index: i,
+                    sourceText: text,
+                    translatedText: localResult
+                });
             } else if (cache[text]) {
                 results[i] = cache[text];
+                cacheStats.cacheHits++;
+                msTranslationDebug('cache.hit_apply', {
+                    index: i,
+                    sourceText: text,
+                    cachedTranslation: cache[text]
+                });
             } else {
                 uncachedTexts.push(text);
                 uncachedIndices.push(i);
+                cacheStats.cacheMisses++;
+                msTranslationDebug('cache.lookup_miss', {
+                    index: i,
+                    sourceText: text,
+                    cachePropertyExists: Object.prototype.hasOwnProperty.call(cache, text)
+                });
             }
         });
 
-        if (uncachedTexts.length === 0) return results;
+        msTranslationDebug('cache.lookup_summary', {
+            inputCount: texts.length,
+            ...cacheStats,
+            requestCount: uncachedTexts.length
+        });
+
+        if (uncachedTexts.length === 0) {
+            msTranslationDebug('request.batch_completed', {
+                inputCount: texts.length,
+                requestedCount: 0,
+                resultCount: results.filter(value => value !== null && value !== undefined && value !== '').length,
+                reason: 'dictionary_or_cache_resolved_all'
+            });
+            return results;
+        }
 
         // 纯数字分隔符，防止 AI 篡改；即使被破坏也有逐条降级兜底
         const SPLITTER = "\n9527\n";
@@ -7391,9 +7511,27 @@
         for (let i = 0; i < uncachedTexts.length; i += CHUNK_SIZE) {
             chunks.push({ startIndex: i, items: uncachedTexts.slice(i, i + CHUNK_SIZE) });
         }
+        msTranslationDebug('request.plan', {
+            inputCount: texts.length,
+            uncachedCount: uncachedTexts.length,
+            chunkSize: CHUNK_SIZE,
+            concurrencyLimit: 3,
+            chunks: chunks.map((chunk, index) => ({
+                index,
+                count: chunk.items.length,
+                texts: chunk.items
+            }))
+        });
 
         // 单条请求（深度伪装 + 风控检测 + 单例弹窗）
-        const translateOne = (text) => new Promise((resolve) => {
+        const translateOne = (text, meta = {}) => new Promise((resolve) => {
+            msTranslationDebug('request.sent', {
+                ...meta,
+                method: 'POST',
+                url: 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t',
+                payloadLength: text.length,
+                requestText: text
+            });
             GM_xmlhttpRequest({
                 method: 'POST',
                 url: 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=zh-CN&dt=t',
@@ -7410,73 +7548,205 @@
                 onload: res => {
                     // 🚨 风控检测：状态码 / 重定向 URL / 人机验证页特征
                     const finalUrl = res.finalUrl || res.responseURL || '';
+                    const responseText = res.responseText || '';
+                    let parsed = null;
+                    try { parsed = JSON.parse(responseText); } catch (_) {}
+                    const validPayload = !!(parsed && parsed[0]);
+                    msTranslationDebug('response.received', {
+                        ...meta,
+                        status: res.status,
+                        finalUrl,
+                        responseLength: responseText.length,
+                        validJsonPayload: validPayload,
+                        responsePreview: responseText.slice(0, 1200)
+                    }, validPayload ? 'debug' : 'warn');
+
                     const isBlocked = res.status === 429 || res.status === 503 ||
                                       finalUrl.includes('/sorry/') ||
-                                      (res.responseText && (res.responseText.includes('captcha') || res.responseText.includes('unusual traffic')));
+                                      (responseText && (responseText.includes('captcha') || responseText.includes('unusual traffic')));
 
                     if (isBlocked) {
                         // 🚨 触发风控：记录时间 + 弹出本标签页验证弹窗（带冷却，验证成功后跨标签页联动恢复）
                         lastMsBlockedAt = Date.now();
                         const captchaUrl = finalUrl.includes('/sorry/') ? finalUrl : CAPTCHA_FALLBACK_URL;
+                        msTranslationDebug('request.blocked', {
+                            ...meta,
+                            status: res.status,
+                            finalUrl,
+                            responsePreview: responseText.slice(0, 1200),
+                            captchaUrl
+                        }, 'error');
                         showCaptchaForTab(captchaUrl);
                         return resolve(null);
                     }
 
-                    try {
-                        const parsed = JSON.parse(res.responseText);
-                        if (parsed && parsed[0]) {
-                            return resolve(parsed[0].map(s => s[0] || '').join(''));
-                        }
-                    } catch (e) {}
+                    if (validPayload) {
+                        const translated = parsed[0].map(part => part[0] || '').join('');
+                        msTranslationDebug('response.parsed_single', {
+                            ...meta,
+                            requestText: text,
+                            translatedText: translated,
+                            identicalToSource: translated.trim() === text.trim(),
+                            hasChinese: /[\u3400-\u9fff]/.test(translated)
+                        });
+                        return resolve(translated);
+                    }
+
+                    msTranslationDebug('response.invalid_payload', {
+                        ...meta,
+                        status: res.status,
+                        responsePreview: responseText.slice(0, 1200)
+                    }, 'warn');
                     resolve(null);
                 },
-                onerror: () => resolve(null),
-                ontimeout: () => resolve(null)
+                onerror: error => {
+                    msTranslationDebug('request.network_error', {
+                        ...meta,
+                        requestText: text,
+                        error
+                    }, 'warn');
+                    resolve(null);
+                },
+                ontimeout: () => {
+                    msTranslationDebug('request.timeout', {
+                        ...meta,
+                        requestText: text,
+                        timeoutMs: 15000
+                    }, 'warn');
+                    resolve(null);
+                }
             });
         });
 
         // 分块翻译（合并 + 拆分 + 防污染 + 逐条降级）
-        const translateChunk = async ({ startIndex, items }) => {
+        const translateChunk = async ({ startIndex, items }, chunkIndex) => {
+            const chunkMeta = { chunkIndex, startIndex, itemCount: items.length };
+            msTranslationDebug('request.chunk_started', {
+                ...chunkMeta,
+                requestTexts: items,
+                isolated: items.length === 1
+            });
             if (items.length === 1) {
-                const t = await translateOne(items[0]);
+                const t = await translateOne(items[0], { ...chunkMeta, isolated: true });
                 // 🛡️ 防缓存污染：译文存在且与原文不同才写缓存
                 if (t) {
-                    if (t !== items[0]) cache[items[0]] = t;
+                    if (t !== items[0]) {
+                        cache[items[0]] = t;
+                        msTranslationDebug('cache.write', {
+                            sourceText: items[0],
+                            translatedText: t,
+                            reason: 'single_request'
+                        });
+                    }
                     results[uncachedIndices[startIndex]] = t;
+                } else {
+                    msTranslationDebug('result.empty', {
+                        ...chunkMeta,
+                        sourceText: items[0],
+                        reason: 'request_returned_null_or_empty'
+                    }, 'warn');
                 }
+                msTranslationDebug('request.chunk_finished', {
+                    ...chunkMeta,
+                    mode: 'single',
+                    success: !!t,
+                    identicalToSource: !!t && t.trim() === items[0].trim()
+                });
                 return;
             }
 
-            const merged = await translateOne(items.join(SPLITTER));
+            const merged = await translateOne(items.join(SPLITTER), { ...chunkMeta, isolated: false });
             const parts = merged ? merged.split(/\s*9527\s*/) : null;
 
             if (parts && parts.length === items.length) {
+                msTranslationDebug('response.parsed_batch', {
+                    ...chunkMeta,
+                    parsedCount: parts.length,
+                    splitterMatched: true,
+                    results: parts
+                });
                 items.forEach((orig, j) => {
                     const t = (parts[j] || '').trim();
                     if (t) {
-                        if (t !== orig) cache[orig] = t;
+                        if (t !== orig) {
+                            cache[orig] = t;
+                            msTranslationDebug('cache.write', {
+                                sourceText: orig,
+                                translatedText: t,
+                                reason: 'batch_request'
+                            });
+                        }
                         results[uncachedIndices[startIndex + j]] = t;
+                    } else {
+                        msTranslationDebug('result.empty', {
+                            ...chunkMeta,
+                            itemIndex: j,
+                            sourceText: orig,
+                            reason: 'empty_batch_segment'
+                        }, 'warn');
                     }
                 });
+                msTranslationDebug('request.chunk_finished', {
+                    ...chunkMeta,
+                    mode: 'batch',
+                    successCount: parts.filter(part => !!String(part || '').trim()).length,
+                    identicalCount: parts.filter((part, index) =>
+                        String(part || '').trim() === items[index].trim()
+                    ).length
+                });
             } else {
-                // 分隔符被破坏 → 降级逐条翻译（同样带防污染）
+                msTranslationDebug('request.batch_split_mismatch', {
+                    ...chunkMeta,
+                    expectedItems: items.length,
+                    actualItems: parts ? parts.length : 0,
+                    mergedResponse: merged || null,
+                    fallback: 'translate_each_item'
+                }, 'warn');
+                let fallbackSuccess = 0;
                 for (let j = 0; j < items.length; j++) {
-                    const t = await translateOne(items[j]);
+                    const t = await translateOne(items[j], {
+                        ...chunkMeta,
+                        fallback: true,
+                        fallbackItemIndex: j
+                    });
                     if (t) {
-                        if (t !== items[j]) cache[items[j]] = t;
+                        if (t !== items[j]) {
+                            cache[items[j]] = t;
+                            msTranslationDebug('cache.write', {
+                                sourceText: items[j],
+                                translatedText: t,
+                                reason: 'fallback_single_request'
+                            });
+                        }
                         results[uncachedIndices[startIndex + j]] = t;
+                        fallbackSuccess++;
                     }
                 }
+                msTranslationDebug('request.chunk_finished', {
+                    ...chunkMeta,
+                    mode: 'fallback_single',
+                    fallbackSuccess,
+                    itemCount: items.length
+                });
             }
         };
 
         // 🚀 并发限流池：同时最多 3 个请求在飞，避开瞬时并发风控
         const CONCURRENCY_LIMIT = 3;
         const executing = new Set();
+        let chunkIndex = 0;
         for (const chunk of chunks) {
-            const p = translateChunk(chunk)
+            const currentChunkIndex = chunkIndex++;
+            const p = translateChunk(chunk, currentChunkIndex)
                 .then(() => executing.delete(p))
-                .catch(() => executing.delete(p));
+                .catch(error => {
+                    msTranslationDebug('request.chunk_unhandled_error', {
+                        chunkIndex: currentChunkIndex,
+                        message: error && error.message,
+                        stack: error && error.stack
+                    }, 'error');
+                    executing.delete(p);
+                });
             executing.add(p);
             if (executing.size >= CONCURRENCY_LIMIT) {
                 await Promise.race(executing);
@@ -7485,6 +7755,13 @@
         await Promise.all(executing);
 
         setMsCache(cache);
+        msTranslationDebug('request.batch_completed', {
+            inputCount: texts.length,
+            requestedCount: uncachedTexts.length,
+            resultCount: results.filter(value => value !== null && value !== undefined && value !== '').length,
+            nullCount: results.filter(value => value === null || value === undefined || value === '').length,
+            cacheEntries: Object.keys(cache).filter(key => key !== '__version').length
+        });
         return results;
     }
 
@@ -7819,14 +8096,32 @@
 
     // ---------- 元素级翻译（分级状态 + 详情页独立处理） ----------
     async function msTranslateElement(element) {
-        if (!element || element.dataset.msTranslated === 'true' || element.dataset.msTranslated === 'pending') return;
+        if (!element || element.dataset.msTranslated === 'true' || element.dataset.msTranslated === 'pending') {
+            msTranslationDebug('scan.element_skipped', {
+                reason: !element ? 'missing_element' : element.dataset.msTranslated,
+                tag: element && element.tagName,
+                classes: element && typeof element.className === 'string' ? element.className : ''
+            });
+            return;
+        }
         const generation = instantTranslationGeneration;
+        msTranslationDebug('scan.element_started', {
+            tag: element.tagName,
+            id: element.id || '',
+            classes: typeof element.className === 'string' ? element.className : '',
+            text: (element.textContent || '').trim().slice(0, 1200)
+        });
         element.dataset.msTranslated = 'pending';
         element.dataset.msProtected = 'true';
         setMsTranslationStatus(element, 'pending');
 
         try {
             if (shouldSkipMsTranslate(element)) {
+                msTranslationDebug('scan.element_filtered', {
+                    tag: element.tagName,
+                    classes: typeof element.className === 'string' ? element.className : '',
+                    reason: 'shouldSkipMsTranslate'
+                });
                 element.dataset.msTranslated = 'skipped';
                 setMsTranslationStatus(element, null);
                 return;
@@ -7835,6 +8130,12 @@
             setMsTranslationStatus(element, 'working');
             const isInfoItem = element.querySelector('.section-subtitle') !== null;
             const rawText = extractCoreText(element);
+            msTranslationDebug('scan.element_text', {
+                tag: element.tagName,
+                isInfoItem,
+                rawText,
+                rawLength: rawText.length
+            });
             if (!rawText.length) {
                 element.dataset.msTranslated = 'true';
                 setMsTranslationStatus(element, null);
@@ -7864,16 +8165,42 @@
                 return;
             }
 
+            msTranslationDebug('request.element_queued', {
+                tag: element.tagName,
+                isInfoItem,
+                sourceText: textToTranslate,
+                preservedCode: carNum
+            });
             const results = await msTranslateBatch([textToTranslate]);
-            if (!config.translation || generation !== instantTranslationGeneration) return;
+            if (!config.translation || generation !== instantTranslationGeneration) {
+                msTranslationDebug('result.element_aborted', {
+                    reason: 'translation_disabled_or_generation_changed',
+                    sourceText: textToTranslate
+                });
+                return;
+            }
             let translated = results[0];
+            msTranslationDebug('result.element_received', {
+                sourceText: textToTranslate,
+                translatedText: translated,
+                isNull: translated === null || translated === undefined || translated === ''
+            });
             if (translated === null || translated === undefined || translated === '') {
+                msTranslationDebug('result.element_failed', {
+                    sourceText: textToTranslate,
+                    reason: Date.now() - lastMsBlockedAt < 30000 ? 'google_blocked_or_empty' : 'request_failed'
+                }, 'warn');
                 element.dataset.msTranslated = 'failed';
                 setMsTranslationStatus(element, 'failed',
                     Date.now() - lastMsBlockedAt < 30000 ? 'Google 风控拦截' : '翻译请求失败');
                 return;
             }
             if (translated.trim() === textToTranslate.trim()) {
+                msTranslationDebug('result.element_rejected_as_same', {
+                    sourceText: textToTranslate,
+                    translatedText: translated,
+                    reason: 'identical_to_source'
+                }, 'warn');
                 element.dataset.msTranslated = 'true';
                 setMsTranslationStatus(element, 'same', '引擎返回原文，保留原文');
                 return;
@@ -7893,7 +8220,18 @@
             element.dataset.msTranslated = 'true';
             element.setAttribute('data-javdb-ms-done', 'true');
             setMsTranslationStatus(element, null);
+            msTranslationDebug('result.element_applied', {
+                tag: element.tagName,
+                isInfoItem,
+                sourceText: textToTranslate,
+                translatedText: finalText,
+                preservedCode: carNum
+            });
         } catch (error) {
+            msTranslationDebug('result.element_exception', {
+                message: error && error.message,
+                stack: error && error.stack
+            }, 'error');
             if (!config.translation || generation !== instantTranslationGeneration) return;
             console.error('[JavDB 增强助手] 谷歌翻译元素失败:', error);
             element.dataset.msTranslated = 'failed';
@@ -7903,8 +8241,19 @@
 
     // ---------- 入口函数（列表批量翻译 + 状态聚合） ----------
     async function runMsTranslation() {
-        if (!config.translation) return;
+        if (!config.translation) {
+            msTranslationDebug('pass.not_started', { reason: 'translation_disabled' });
+            return;
+        }
         const generation = instantTranslationGeneration;
+        msTranslationDebug('pass.started', {
+            url: location.href,
+            generation,
+            selector: MS_TRANSLATE_SELECTORS,
+            developerModeEnabled: !!config.developerModeEnabled,
+            cacheKey: MS_CACHE_KEY,
+            cacheVersion: MS_CACHE_VERSION
+        });
         try {
             const elements = document.querySelectorAll(MS_TRANSLATE_SELECTORS);
             const pending = Array.from(elements).filter(el =>
@@ -7912,13 +8261,40 @@
                 el.dataset.msTranslated !== 'pending' &&
                 el.dataset.msTranslated !== 'skipped'
             );
+            msTranslationDebug('scan.completed', {
+                matchedElements: elements.length,
+                pendingElements: pending.length,
+                skippedAsDoneOrPending: elements.length - pending.length,
+                pending: pending.map(el => ({
+                    tag: el.tagName,
+                    id: el.id || '',
+                    classes: typeof el.className === 'string' ? el.className : '',
+                    href: el.getAttribute('href') || '',
+                    title: el.getAttribute('title') || '',
+                    currentStatus: el.getAttribute('data-javdb-ms-status') || ''
+                }))
+            });
             if (!pending.length) {
+                msTranslationDebug('pass.nothing_queued', {
+                    matchedElements: elements.length,
+                    reason: 'all_targets_already_processed_or_pending'
+                });
                 scheduleMsStatusRefresh();
                 return;
             }
 
             const listItems = pending.filter(el => isMsListCard(el));
             const detailItems = pending.filter(el => !isMsListCard(el));
+            msTranslationDebug('pass.queue_built', {
+                listItems: listItems.length,
+                detailItems: detailItems.length,
+                listTargets: listItems.map(el => ({
+                    tag: el.tagName,
+                    classes: typeof el.className === 'string' ? el.className : '',
+                    href: el.getAttribute('href') || '',
+                    isArticleCard: el.classList.contains('article-item')
+                }))
+            });
 
             if (listItems.length) {
                 const allTexts = [];
@@ -7945,6 +8321,20 @@
                         ? item.querySelector('.article-title')
                         : (item.querySelector('.video-title') || item);
                     const nodesData = container ? extractListItemText(container) : [];
+                    msTranslationDebug('scan.card_targets', {
+                        tag: item.tagName,
+                        classes: typeof item.className === 'string' ? item.className : '',
+                        href: item.getAttribute('href') || '',
+                        isArticleCard,
+                        titleAttribute: originalTitle,
+                        visibleTitleContainer: container ? container.className || container.tagName : null,
+                        visibleTextNodes: nodesData.map(data => ({
+                            text: data.node.textContent || '',
+                            parentTag: data.node.parentElement && data.node.parentElement.tagName,
+                            parentClass: data.node.parentElement && data.node.parentElement.className,
+                            needsSpace: !!data.needsSpace
+                        }))
+                    });
                     for (const data of nodesData) {
                         const original = data.node.textContent || '';
                         allTexts.push(original);
@@ -7961,24 +8351,62 @@
                 }
 
                 if (allTexts.length) {
+                    msTranslationDebug('pass.request_targets', {
+                        targetCount: allTexts.length,
+                        targets: allNodeRefs.map((ref, index) => ({
+                            index,
+                            type: ref.type,
+                            sourceText: ref.original,
+                            itemHref: ref.item.getAttribute('href') || '',
+                            itemClasses: typeof ref.item.className === 'string' ? ref.item.className : ''
+                        }))
+                    });
                     listItems.forEach(item => setMsTranslationStatus(item, 'working'));
                     const results = await msTranslateBatch(allTexts);
-                    if (!config.translation || generation !== instantTranslationGeneration) return;
+                    if (!config.translation || generation !== instantTranslationGeneration) {
+                        msTranslationDebug('pass.aborted_after_request', {
+                            reason: 'translation_disabled_or_generation_changed',
+                            generation
+                        });
+                        return;
+                    }
 
                     for (let i = 0; i < results.length; i++) {
                         const ref = allNodeRefs[i];
                         if (!ref) continue;
                         const outcome = outcomes.get(ref.item);
                         let translated = results[i];
+                        msTranslationDebug('result.received', {
+                            index: i,
+                            type: ref.type,
+                            sourceText: ref.original,
+                            translatedText: translated,
+                            itemHref: ref.item.getAttribute('href') || '',
+                            isNull: translated === null || translated === undefined || translated === ''
+                        });
 
                         if (translated === null || translated === undefined || translated === '') {
                             outcome.failed = true;
+                            msTranslationDebug('result.failed', {
+                                index: i,
+                                type: ref.type,
+                                sourceText: ref.original,
+                                reason: Date.now() - lastMsBlockedAt < 30000 ? 'google_blocked_or_empty' : 'request_failed'
+                            }, 'warn');
                             continue;
                         }
                         if (translated.trim() === ref.original.trim()) {
                             outcome.same = true;
                             if (ref.type === 'attribute-title') outcome.attributeSame = true;
                             else outcome.visibleSame = true;
+                            msTranslationDebug('result.rejected_as_same', {
+                                index: i,
+                                type: ref.type,
+                                sourceText: ref.original,
+                                translatedText: translated,
+                                itemHref: ref.item.getAttribute('href') || '',
+                                reason: 'identical_to_source'
+                            }, 'warn');
                             continue;
                         }
 
@@ -7991,6 +8419,12 @@
                                 ref.item.setAttribute('title', cleanTitle);
                                 outcome.success = true;
                                 outcome.attributeSuccess = true;
+                                msTranslationDebug('result.attribute_applied', {
+                                    attribute: 'title',
+                                    sourceText: ref.original,
+                                    translatedText: cleanTitle,
+                                    itemHref: ref.item.getAttribute('href') || ''
+                                });
                             } else {
                                 outcome.same = true;
                             }
@@ -8005,9 +8439,23 @@
                                 ref.node.parentNode.replaceChild(span, ref.node);
                                 outcome.success = true;
                                 outcome.visibleSuccess = true;
+                                msTranslationDebug('result.target_applied', {
+                                    type: 'visible_text',
+                                    sourceText: ref.original,
+                                    translatedText: finalText,
+                                    itemHref: ref.item.getAttribute('href') || '',
+                                    nodeConnected: !!ref.node.isConnected
+                                });
                             } else {
                                 outcome.same = true;
                                 outcome.visibleSame = true;
+                                msTranslationDebug('result.target_apply_skipped', {
+                                    type: 'visible_text',
+                                    sourceText: ref.original,
+                                    translatedText: finalText,
+                                    itemHref: ref.item.getAttribute('href') || '',
+                                    reason: ref.node.parentNode ? 'translated_text_same_as_source' : 'source_node_disconnected'
+                                }, 'warn');
                             }
                         }
                     }
@@ -8040,17 +8488,54 @@
                         item.dataset.msTranslated = 'true';
                         setMsTranslationStatus(item, null);
                     }
+                    msTranslationDebug('status.aggregate', {
+                        tag: item.tagName,
+                        href: item.getAttribute('href') || '',
+                        classes: typeof item.className === 'string' ? item.className : '',
+                        outcome: outcome ? {
+                            hasTarget: outcome.hasTarget,
+                            hasVisibleTarget: outcome.hasVisibleTarget,
+                            visibleSuccess: outcome.visibleSuccess,
+                            visibleSame: outcome.visibleSame,
+                            attributeSuccess: outcome.attributeSuccess,
+                            attributeSame: outcome.attributeSame,
+                            success: outcome.success,
+                            same: outcome.same,
+                            failed: outcome.failed
+                        } : null,
+                        finalStatus: item.getAttribute('data-javdb-ms-status') || 'done',
+                        translated: item.dataset.msTranslated,
+                        done: item.getAttribute('data-javdb-ms-done') === 'true'
+                    });
                 }
             }
 
-            if (!config.translation || generation !== instantTranslationGeneration) return;
+            if (!config.translation || generation !== instantTranslationGeneration) {
+                msTranslationDebug('pass.aborted_before_detail', {
+                    reason: 'translation_disabled_or_generation_changed',
+                    generation
+                });
+                return;
+            }
             detailItems.forEach(element => setMsTranslationStatus(element, 'pending'));
             for (const element of detailItems) {
                 if (!config.translation || generation !== instantTranslationGeneration) return;
                 await msTranslateElement(element);
             }
             observeMsThemes();
+            msTranslationDebug('pass.completed', {
+                generation,
+                scanned: document.querySelectorAll(MS_TRANSLATE_SELECTORS).length,
+                pending: document.querySelectorAll('[data-javdb-ms-status="pending"],[data-javdb-ms-status="working"]').length,
+                failed: document.querySelectorAll('[data-javdb-ms-status="failed"]').length,
+                same: document.querySelectorAll('[data-javdb-ms-status="same"]').length,
+                translated: document.querySelectorAll('[data-javdb-ms-done="true"]').length
+            });
         } catch (error) {
+            msTranslationDebug('pass.exception', {
+                message: error && error.message,
+                stack: error && error.stack
+            }, 'error');
             console.error('[JavDB 增强助手] 谷歌翻译出错:', error);
         } finally {
             scheduleMsStatusRefresh();
